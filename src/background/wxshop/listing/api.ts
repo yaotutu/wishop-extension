@@ -3,6 +3,7 @@ import type { DraftProduct, QuotaResult, WxProductCategoryPath } from '../../../
 import { createWxShopRequestClient } from '../core/request';
 import type {
   DraftProductFull,
+  DraftProductSku,
   ListingResult,
   ProductListResult,
   WxShopAddProductRequest,
@@ -247,6 +248,34 @@ export function createWxShopListingClient(accountId: string, domain: ActivityLog
     return Array.from(new Set(parts)).join(' ');
   }
 
+  /**
+   * 把微信回读的 skus[] 归一化为对账用的 SKU 事实。
+   * 微信文档约定添加时未录入的字段回包可能不包含，
+   * 因此 sku_code、sale_price 等全部按可选处理，缺失记为未知而不是 0。
+   */
+  function normalizeDraftProductSku(item: unknown): DraftProductSku | null {
+    if (!item || typeof item !== 'object') return null;
+    const record = item as Record<string, unknown>;
+    const salePrice = Number(record.sale_price);
+    const skuAttrs = Array.isArray(record.sku_attrs)
+      ? (record.sku_attrs as unknown[]).map(attr => {
+          const attrRecord = (attr ?? {}) as Record<string, unknown>;
+          return {
+            attr_key: normalizeText(attrRecord.attr_key),
+            attr_value: normalizeText(attrRecord.attr_value),
+          };
+        }).filter(attr => attr.attr_key || attr.attr_value)
+      : [];
+    const skuId = record.sku_id;
+    return {
+      skuId: skuId !== undefined && skuId !== null ? String(skuId).trim() || undefined : undefined,
+      skuCode: normalizeText(record.sku_code) || undefined,
+      // 售价以分为单位；非有限数值或负数都视为微信未返回可信售价。
+      salePrice: Number.isFinite(salePrice) && salePrice >= 0 ? salePrice : undefined,
+      skuAttrs: skuAttrs.length > 0 ? skuAttrs : undefined,
+    };
+  }
+
   async function getProductDetailFull(productId: string): Promise<DraftProductFull> {
     const path = '/channels/ec/product/get';
     const stage = '获取商品详情（含可扫描字段）';
@@ -264,6 +293,12 @@ export function createWxShopListingClient(accountId: string, domain: ActivityLog
       throw new Error(`商品 ${productId} 详情为空`);
     }
 
+    const skus = Array.isArray(product.skus)
+      ? (product.skus as unknown[])
+        .map(normalizeDraftProductSku)
+        .filter((sku): sku is DraftProductSku => sku !== null)
+      : undefined;
+
     return {
       productId: product.product_id,
       title: product.title,
@@ -273,6 +308,7 @@ export function createWxShopListingClient(accountId: string, domain: ActivityLog
       desc: normalizeText(product.desc_info?.desc) || undefined,
       attrsText: aggregateAttrsText(product.attrs) || undefined,
       skuAttrsText: aggregateSkuAttrsText(product.skus) || undefined,
+      skus: skus && skus.length > 0 ? skus : undefined,
     };
   }
 

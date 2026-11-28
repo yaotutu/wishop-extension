@@ -87,6 +87,27 @@ export interface DraftProductFull extends DraftProduct {
   attrsText?: string;
   /** SKU 属性聚合文本（skus[].sku_attrs 拼成「键:值」文本）。可能为空。 */
   skuAttrsText?: string;
+  /**
+   * 回读到的 SKU 价格事实（来自 edit_product.skus）。
+   * 商品复制创建草稿后，用它对提交的每个 SKU 售价做逐条对账。
+   * 微信文档约定：添加时未录入的字段回包可能不包含，因此全部可选。
+   */
+  skus?: DraftProductSku[];
+}
+
+/**
+ * 微信小店商品回读里的单个 SKU 事实（/channels/ec/product/get 的 skus[] 项）。
+ * 只保留对账需要的字段：商家自定义编码、售价（分）、结构化 SKU 属性。
+ */
+export interface DraftProductSku {
+  /** 微信侧 SKU ID（数字字符串）。 */
+  skuId?: string;
+  /** 商家自定义 SKU 编码，对应创建请求里的 sku_code。未录入时可能缺失。 */
+  skuCode?: string;
+  /** 售卖价格，以分为单位。缺失或非法时记为未知。 */
+  salePrice?: number;
+  /** 结构化 SKU 属性（attr_key/attr_value），作为 sku_code 缺失时的对账兜底键。 */
+  skuAttrs?: WxProductDraftPreparedAttr[];
 }
 
 export interface WxShopListingClient {

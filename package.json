@@ -10,8 +10,7 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "mkdir -p wxt-chrome-data && wxt",
-    "dev:firefox": "wxt -b firefox",
+    "dev": "wxt --browser chrome --mv3",
     "build": "wxt build",
     "build:firefox": "wxt build -b firefox",
     "zip": "wxt zip",

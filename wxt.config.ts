@@ -1,6 +1,8 @@
 import { defineConfig } from 'wxt';
-import { resolve } from 'node:path';
 import packageJson from './package.json';
+import { AI_SERVICE_SETUP_SUGGESTION } from './src/shared/settings';
+
+const aiServiceUrl = new URL(AI_SERVICE_SETUP_SUGGESTION.baseUrl);
 
 /**
  * 「复制商品」业务域只需要这些 host 权限：
@@ -17,6 +19,8 @@ const HOST_PERMISSIONS = [
   'https://*.alicdn.com/*',
   'https://*.taobaocdn.com/*',
   'https://*.tbcdn.cn/*',
+  // 本地类目转换服务：Chrome 的主机匹配模式按主机授权，不单独限定端口。
+  `${aiServiceUrl.protocol}//${aiServiceUrl.hostname}/*`,
 ];
 
 const EXTENSION_PERMISSIONS = [
@@ -32,14 +36,16 @@ function formatBuildTime(date = new Date()): string {
 }
 
 const BUILD_TIME = formatBuildTime();
-const WXT_CHROME_DATA_DIR = resolve('wxt-chrome-data');
-const WXT_CDP_PORT = 19222;
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   outDir: 'output',
-  vite: () => ({
+  vite: ({ command }) => ({
+    // 扩展管理页从本地 Vite 服务加载 ES modules，普通网页不需要跨域访问。
+    ...(command === 'serve' ? {
+      server: { cors: { origin: /^chrome-extension:\/\/[a-p]{32}$/u } },
+    } : {}),
     define: {
       __DIANXIAOQI_BUILD_TIME__: JSON.stringify(BUILD_TIME),
     },
@@ -55,16 +61,11 @@ export default defineConfig({
   zip: {
     exclude: ['**/*.map'],
   },
-  webExt: {
-    // WXT 默认每次开发启动都可能创建临时浏览器数据目录。
-    // 淘宝登录态依赖 Chrome profile cookies，所以开发浏览器必须固定到同一个 user-data-dir。
-    // 自动化测试统一连接同一个 Chrome DevTools Protocol 端口：127.0.0.1:19222。
-    chromiumPort: WXT_CDP_PORT,
-    chromiumArgs: [
-      `--user-data-dir=${WXT_CHROME_DATA_DIR}`,
-      '--remote-debugging-address=127.0.0.1',
-      `--remote-debugging-port=${WXT_CDP_PORT}`,
-    ],
+  // 浏览器由用户自己打开；WXT 不接管窗口或浏览器资料目录。
+  webExt: { disabled: true },
+  dev: {
+    // 监听地址和扩展连接地址保持一致，避免 localhost 解析到其他进程的 IPv6 端口。
+    server: { host: '127.0.0.1', port: 19340, origin: 'http://127.0.0.1:19340', strictPort: true },
   },
   manifest: {
     name: '店小七',

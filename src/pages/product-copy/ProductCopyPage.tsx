@@ -22,6 +22,7 @@ import {
   Tag,
 } from 'antd';
 import type { TableProps } from 'antd';
+import AiServiceSettingsButton from './AiServiceSettingsButton';
 import { queryKeys } from '../../query/query-keys';
 import { extensionApi } from '../../shared/extension-api';
 import {
@@ -36,8 +37,10 @@ import type {
   ProductCopyRecord,
   DeleteCreatedWxDraftBoxProductResult,
   ProductCopySession,
+  WxCategoryProductRuleCacheStatus,
   WxDraftBoxProductPrepareResult,
   WxProductDraftCreationResult,
+  WxProductDraftSkuReconciliationMismatch,
   WxProductDraftSuggestionResult,
 } from '../../shared/types';
 
@@ -99,6 +102,32 @@ const missingFieldLabels: Record<string, string> = {
   productParams: '商品参数',
 };
 
+/** 对账价格以分为单位存储，界面统一按元展示，未知时明确写「未知」不写 0。 */
+function formatFen(amountFen?: number): string {
+  const yuan = fenToYuan(amountFen);
+  return yuan === undefined ? '未知' : `${yuan.toFixed(2)} 元`;
+}
+
+/** 把一条对账差异转成一句话，预期价与微信回读价并列展示。 */
+function describeReconciliationMismatch(mismatch: WxProductDraftSkuReconciliationMismatch): string {
+  const hasPrice = mismatch.expectedSalePriceFen !== undefined || mismatch.actualSalePriceFen !== undefined;
+  const priceText = hasPrice
+    ? `（预期 ${formatFen(mismatch.expectedSalePriceFen)}，微信回读 ${formatFen(mismatch.actualSalePriceFen)}）`
+    : '';
+  return `SKU「${mismatch.skuLabel}」${mismatch.reason}${priceText}`;
+}
+
+/** 页头的类目发品规则缓存状态一句话：未加载 / 下载进度 / 缓存覆盖与失败数。 */
+function describeRuleCacheStatus(status?: WxCategoryProductRuleCacheStatus): string {
+  if (!status || status.total === 0) return '类目规则：未加载';
+  if (status.syncing) {
+    const current = status.currentPath ? `（${status.currentPath}）` : '';
+    return `类目规则下载中 ${status.processed}/${status.total}${current}`;
+  }
+  if (status.failed > 0) return `类目规则：已缓存 ${status.cached}/${status.total}，失败 ${status.failed}`;
+  return `类目规则：已缓存 ${status.cached}/${status.total}`;
+}
+
 const wizardStepIndex: Record<ProductCopyWizardStep, number> = {
   input: 0,
   collectionPreview: 1,
@@ -113,6 +142,15 @@ const pageStyle: React.CSSProperties = {
   flexDirection: 'column',
   gap: 12,
   minHeight: 0,
+};
+
+/** 页头横排：左侧标题与账号，右侧类目规则缓存状态与下载入口。 */
+const headerRowStyle: React.CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  gap: 12,
+  flexWrap: 'wrap',
 };
 
 const scrollBodyStyle: React.CSSProperties = {
@@ -766,6 +804,35 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     enabled: Boolean(accountId),
     staleTime: 5 * 60 * 1000,
   });
+  // 类目发品规则缓存状态：草稿数据生成只读本地缓存（刻意不在发品时临时扫微信接口），
+  // 所以这里提供手动下载入口；同步在后台进行，进行中按 1.5 秒轮询进度。
+  const ruleCacheStatusQuery = useQuery({
+    queryKey: queryKeys.wxCategoryData.productRuleCacheStatus,
+    queryFn: () => extensionApi.wxCategoryData.getProductRuleCacheStatus(),
+    enabled: Boolean(accountId),
+  });
+  const ruleCacheSyncMutation = useMutation({
+    mutationFn: () => extensionApi.wxCategoryData.downloadProductRules({ accountId }),
+    onSuccess: result => {
+      if (result.started) {
+        message.info('开始下载微信类目发品规则，进度见页头状态');
+      } else {
+        message.info('类目发品规则正在下载中，请稍候');
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wxCategoryData.productRuleCacheStatus });
+    },
+    onError: error => {
+      const detail = error instanceof Error ? error.message : '类目发品规则下载启动失败';
+      message.error(detail);
+    },
+  });
+  useEffect(() => {
+    if (!ruleCacheStatusQuery.data?.syncing) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.wxCategoryData.productRuleCacheStatus });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [queryClient, ruleCacheStatusQuery.data?.syncing]);
 
   const categoryByKey = useMemo(() => {
     return new Map((parameterOptionsQuery.data?.categories || []).map(category => [category.key, category]));
@@ -1008,6 +1075,24 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     },
   });
 
+  /** 删除刚创建的测试草稿：确认框和对账不一致提示共用同一个入口，行为保持一致。 */
+  const deleteCreatedDraft = useCallback(async (result: WxProductDraftCreationResult, productTitle: string) => {
+    const deleteResult = await extensionApi.productCopy.deleteCreatedWxDraftBoxProduct({
+      accountId: result.accountId,
+      copyId: result.copyId,
+      productId: result.productId,
+      productTitle,
+    });
+    if (!deleteResult.deleted) {
+      const detail = deleteResult.error || '测试商品删除失败';
+      message.error(detail);
+      throw new Error(detail);
+    }
+    setDraftDeleteResult(deleteResult);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(result.accountId, result.copyId) });
+    message.success('测试商品已删除');
+  }, [queryClient]);
+
   const showTestCompletionConfirm = useCallback((result: WxProductDraftCreationResult, productTitle: string) => {
     Modal.confirm({
       title: '测试完成',
@@ -1016,23 +1101,10 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
       cancelText: '保留',
       okButtonProps: { danger: true },
       async onOk() {
-        const deleteResult = await extensionApi.productCopy.deleteCreatedWxDraftBoxProduct({
-          accountId: result.accountId,
-          copyId: result.copyId,
-          productId: result.productId,
-          productTitle,
-        });
-        if (!deleteResult.deleted) {
-          const detail = deleteResult.error || '测试商品删除失败';
-          message.error(detail);
-          throw new Error(detail);
-        }
-        setDraftDeleteResult(deleteResult);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(result.accountId, result.copyId) });
-        message.success('测试商品已删除');
+        await deleteCreatedDraft(result, productTitle);
       },
     });
-  }, [queryClient]);
+  }, [deleteCreatedDraft]);
 
   const submitPreparedDraftMutation = useMutation({
     onMutate: () => {
@@ -1059,8 +1131,18 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
       setDraftCreationStatus(null);
       setCurrentStep('completed');
       void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(accountId, result.copyId) });
-      message.success(`微信小店草稿已创建：${result.productId}`);
-      showTestCompletionConfirm(result, draftPrepared?.request.title || result.productId);
+      // 草稿创建与逐 SKU 对账分开报告：价格核对不一致时不能只报「创建成功」。
+      const reconciliation = result.skuReconciliation;
+      if (reconciliation?.status === 'mismatch') {
+        message.warning(`微信小店草稿已创建：${result.productId}，但逐 SKU 对账不一致，请核对后决定保留或删除`);
+      } else {
+        message.success(`微信小店草稿已创建：${result.productId}`);
+      }
+      // 对账不一致时不弹「测试完成」确认框，避免与错误提示里的删除入口互相打架；
+      // 对账通过或未完成仍按原流程询问是否删除测试草稿。
+      if (reconciliation?.status !== 'mismatch') {
+        showTestCompletionConfirm(result, draftPrepared?.request.title || result.productId);
+      }
     },
     onError: error => {
       const detail = error instanceof Error ? error.message : '提交微信小店草稿失败';
@@ -1855,6 +1937,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     if (!draftSubmittedResult) {
       return <Alert type="warning" showIcon title="暂无创建结果" />;
     }
+    const reconciliation = draftSubmittedResult.skuReconciliation;
     return (
       <Space vertical size={16} style={{ width: '100%' }}>
         <Alert
@@ -1867,10 +1950,47 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
               <Tag color="blue">商品 ID {draftSubmittedResult.productId}</Tag>
               <Tag>已上传图片 {draftSubmittedResult.uploadedImageCount}</Tag>
               <Tag>草稿箱</Tag>
+              {reconciliation?.status === 'verified' && (
+                <Tag color="green">逐 SKU 对账通过（{reconciliation.actualSkuCount} 个 SKU）</Tag>
+              )}
               {draftDeleteResult?.deleted && <Tag color="red">测试商品已删除</Tag>}
             </Space>
           )}
         />
+        {reconciliation?.status === 'mismatch' && (
+          <Alert
+            type="error"
+            showIcon
+            title="草稿已创建，但逐 SKU 售价对账不一致"
+            description={(
+              <Space vertical size={8} style={{ width: '100%' }}>
+                {reconciliation.mismatches.slice(0, 5).map((mismatch, index) => (
+                  <span key={index}>{describeReconciliationMismatch(mismatch)}</span>
+                ))}
+                {reconciliation.mismatches.length > 5 && (
+                  <span>……共 {reconciliation.mismatches.length} 项不一致</span>
+                )}
+                <Button
+                  danger
+                  onClick={() => {
+                    // 删除失败时 deleteCreatedDraft 内部已 message.error 提示，这里吞掉 rejection 即可。
+                    void deleteCreatedDraft(draftSubmittedResult, draftPrepared?.request.title || draftSubmittedResult.productId).catch(() => {});
+                  }}
+                >
+                  删除该草稿
+                </Button>
+              </Space>
+            )}
+          />
+        )}
+        {reconciliation?.status === 'failed' && (
+          <Alert
+            type="warning"
+            showIcon
+            title="草稿已创建，但自动对账未完成"
+            description={reconciliation.error || '创建后回读微信小店草稿失败，请到微信小店后台人工核对 SKU 售价。'}
+          />
+        )}
         {draftDeleteResult?.deleted && (
           <Alert
             type="info"
@@ -1886,11 +2006,27 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
 
   return (
     <div style={pageStyle}>
-      <div>
-        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>复制商品</h2>
-        <p style={{ margin: '8px 0 0', color: '#666', fontSize: 13 }}>
-          {accountName || accountId}
-        </p>
+      <div style={headerRowStyle}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>复制商品</h2>
+          <p style={{ margin: '8px 0 0', color: '#666', fontSize: 13 }}>
+            {accountName || accountId}
+          </p>
+        </div>
+        <Space size={8} wrap>
+          <span style={{ color: '#666', fontSize: 12 }}>
+            {describeRuleCacheStatus(ruleCacheStatusQuery.data)}
+          </span>
+          <Button
+            size="small"
+            loading={ruleCacheSyncMutation.isPending}
+            disabled={ruleCacheStatusQuery.data?.syncing === true}
+            onClick={() => ruleCacheSyncMutation.mutate()}
+          >
+            下载类目发品规则
+          </Button>
+          <AiServiceSettingsButton />
+        </Space>
       </div>
 
       <Steps

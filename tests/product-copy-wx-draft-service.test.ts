@@ -82,8 +82,23 @@ function fakeListingClient(
     async getProductDetail() {
       throw new Error('not used');
     },
-    async getProductDetailFull() {
-      throw new Error('not used');
+    // 模拟微信小店行为：回读已创建草稿时原样回显最近一次 addProduct 提交的 SKU，
+    // 让默认链路的逐 SKU 对账走「verified」路径。
+    async getProductDetailFull(productId: string) {
+      const request = addRequests.at(-1);
+      if (!request || productId !== '987654321') throw new Error('not used');
+      return {
+        productId,
+        title: request.title,
+        headImgs: request.head_imgs,
+        status: 0,
+        editStatus: 1,
+        skus: request.skus.map(sku => ({
+          skuCode: sku.sku_code,
+          salePrice: sku.sale_price,
+          skuAttrs: sku.sku_attrs,
+        })),
+      };
     },
     async getProductQrcode() {
       throw new Error('not used');
@@ -205,6 +220,7 @@ test('creates a WeChat draft-box product from a product copy record using upload
     createTime: '2026-06-01 12:00:00',
     listing: 0,
     uploadedImageCount: 5,
+    skuReconciliation: { status: 'verified', expectedSkuCount: 1, actualSkuCount: 1, mismatches: [] },
   });
   assert.deepEqual(createdRecords, ['987654321']);
 });
@@ -337,14 +353,14 @@ test('stops before image upload when the local WeChat category product rule cach
       recordCompleted: async () => {},
       recordFailed: async input => { failedLogs.push(input); },
     }),
-    /微信小店类目 6091 的发品规则未缓存，请先在设置的基础数据中下载云端类目数据/,
+    /微信小店类目 6091 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」/,
   );
 
   assert.deepEqual(uploaded, []);
   assert.deepEqual(addRequests, []);
   assert.equal(failedLogs.length, 1);
   assert.deepEqual(failedLogs[0].error, {
-    message: '微信小店类目 6091 的发品规则未缓存，请先在设置的基础数据中下载云端类目数据',
+    message: '微信小店类目 6091 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」',
   });
 });
 
@@ -510,6 +526,7 @@ test('creates a prepared WeChat draft-box product without re-uploading images', 
     createTime: '2026-06-01 12:00:00',
     listing: 0,
     uploadedImageCount: 5,
+    skuReconciliation: { status: 'verified', expectedSkuCount: 1, actualSkuCount: 1, mismatches: [] },
   });
   assert.deepEqual(createdRecords, ['987654321']);
   assert.deepEqual(sourceBindings, [{ productId: '987654321', sourceTitle: sampleListing().title }]);
@@ -612,3 +629,111 @@ test('fails before calling WeChat when the product copy record no longer exists'
 
   assert.equal(clientRequested, false);
 });
+
+test('keeps the created draft and reports a mismatch when the readback price differs from the submitted price', async () => {
+  const uploaded: string[] = [];
+  const addRequests: WxShopAddProductRequest[] = [];
+  const failedLogs: Record<string, unknown>[] = [];
+  const completedLogs: Record<string, unknown>[] = [];
+  const base = fakeListingClient(uploaded, addRequests);
+  const client: WxShopListingClient = {
+    ...base,
+    // 模拟微信侧实际落库价格与提交不一致（例如分/元换算或系数计算出错）。
+    async getProductDetailFull(productId: string) {
+      const detail = await base.getProductDetailFull(productId);
+      return {
+        ...detail,
+        skus: detail.skus?.map(sku => ({ ...sku, salePrice: (sku.salePrice ?? 0) + 100 })),
+      };
+    },
+  };
+
+  const result = await createPreparedWxDraftBoxProduct({
+    accountId: 'account-1',
+    copyId: 'taobao:1010211244888',
+    request: { ...(await prepareRequest()), listing: 0 },
+    uploadedImageCount: 5,
+  }, {
+    getClient: async () => client,
+    recordStarted: async () => {},
+    recordCompleted: async input => { completedLogs.push(input); },
+    recordFailed: async input => { failedLogs.push(input); },
+    recordCreatedProduct: async () => {},
+  });
+
+  assert.equal(result.productId, '987654321');
+  assert.equal(result.skuReconciliation?.status, 'mismatch');
+  assert.equal(result.skuReconciliation?.expectedSkuCount, 1);
+  assert.equal(result.skuReconciliation?.actualSkuCount, 1);
+  const mismatch = result.skuReconciliation?.mismatches[0];
+  assert.equal(mismatch?.reason, '售价与提交数据不一致');
+  assert.equal(mismatch?.actualSalePriceFen, (mismatch?.expectedSalePriceFen ?? 0) + 100);
+  assert.equal(typeof mismatch?.expectedSalePriceFen, 'number');
+  // 对账不一致不是创建失败：不能记 failed 日志，完成日志要带对账状态。
+  assert.equal(failedLogs.length, 0);
+  assert.equal(completedLogs.length, 1);
+  assert.deepEqual((completedLogs[0].summary as Record<string, unknown>).skuReconciliation, 'mismatch');
+  assert.equal(
+    String(completedLogs[0].detail).includes('逐 SKU 对账不一致'),
+    true,
+  );
+});
+
+test('keeps the created draft and reports an unknown result when the post-creation readback fails', async () => {
+  const uploaded: string[] = [];
+  const addRequests: WxShopAddProductRequest[] = [];
+  const failedLogs: Record<string, unknown>[] = [];
+  const completedLogs: Record<string, unknown>[] = [];
+  const base = fakeListingClient(uploaded, addRequests);
+  const client: WxShopListingClient = {
+    ...base,
+    async getProductDetailFull() {
+      throw new Error('微信小店接口超时');
+    },
+  };
+
+  const result = await createPreparedWxDraftBoxProduct({
+    accountId: 'account-1',
+    copyId: 'taobao:1010211244888',
+    request: { ...(await prepareRequest()), listing: 0 },
+    uploadedImageCount: 5,
+  }, {
+    getClient: async () => client,
+    recordStarted: async () => {},
+    recordCompleted: async input => { completedLogs.push(input); },
+    recordFailed: async input => { failedLogs.push(input); },
+    recordCreatedProduct: async () => {},
+  });
+
+  assert.equal(result.productId, '987654321');
+  assert.deepEqual(result.skuReconciliation, {
+    status: 'failed',
+    expectedSkuCount: 1,
+    actualSkuCount: 0,
+    mismatches: [],
+    error: '微信小店接口超时',
+  });
+  assert.equal(failedLogs.length, 0);
+  assert.deepEqual((completedLogs[0].summary as Record<string, unknown>).skuReconciliation, 'failed');
+  assert.equal(String(completedLogs[0].detail).includes('自动对账未完成'), true);
+});
+
+/** 复用样例采集记录生成一份最小草稿请求，供创建环节测试使用。 */
+async function prepareRequest(): Promise<WxShopAddProductRequest> {
+  const uploaded: string[] = [];
+  const addRequests: WxShopAddProductRequest[] = [];
+  const prepared = await prepareWxDraftBoxProductFromCopyRecord({
+    accountId: 'account-1',
+    copyId: 'taobao:1010211244888',
+    catIds: ['10000111', '10000113', '6091'],
+  }, {
+    getCopyRecord: async () => sampleListing(),
+    getClient: async () => fakeListingClient(uploaded, addRequests),
+    downloadImage: fakeDownloadImage,
+    getCategoryProductRule: emptyCachedCategoryProductRule,
+    recordStarted: async () => {},
+    recordCompleted: async () => {},
+    recordFailed: async () => {},
+  });
+  return prepared.request;
+}

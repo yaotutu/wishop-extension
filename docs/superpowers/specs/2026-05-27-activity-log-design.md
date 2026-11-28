@@ -6,7 +6,7 @@ Make logging understandable by giving each runtime surface one clear responsibil
 
 - Dashboard activity log: user-readable business events.
 - Service Worker console: complete background diagnostics.
-- `npm run dev`: WXT startup, compile, and hot-reload output only.
+- Build terminal: compilation and build output only.
 
 ## Naming
 

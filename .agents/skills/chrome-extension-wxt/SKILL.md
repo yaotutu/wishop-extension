@@ -55,8 +55,7 @@ project/
 ### 3. Development Commands
 
 ```bash
-npm run dev              # Start dev server with HMR
-npm run build           # Production build
+npm run build           # Build without launching a browser
 npm run zip             # Package for store submission
 ```
 

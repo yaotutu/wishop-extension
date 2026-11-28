@@ -8,6 +8,7 @@ import type {
   WxDraftBoxProductPrepareResult,
   WxProductDraftCreationResult,
   WxProductDraftBoxPreparedRequest,
+  WxProductDraftSkuReconciliation,
 } from '../../shared/types.ts';
 import type { AppSettings } from '../../shared/settings.ts';
 import type { OpenAiCompatibleJsonCompletionInput } from '../ai/openai-compatible-client.ts';
@@ -22,6 +23,7 @@ import {
   collectWxDraftSourceImages,
   mapProductCopyRecordToWxAddProductRequest,
 } from './product-copy-wx-draft-mapper.ts';
+import { reconcileWxDraftSkuPrices } from './product-copy-wx-draft-reconciliation.ts';
 import { generateRuleDrivenWxProductAttributes } from './product-copy-wx-attribute-ai-service.ts';
 import {
   type ProductCopyImageDownloadResult,
@@ -75,6 +77,67 @@ function validateDeleteInput(input: DeleteCreatedWxDraftBoxProductInput): void {
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+/** 活动日志详情里的对账状态后缀：创建与核对分开表述，不夸大成功。 */
+function describeReconciliationStatus(reconciliation: WxProductDraftSkuReconciliation): string {
+  if (reconciliation.status === 'verified') return '，逐 SKU 对账通过';
+  if (reconciliation.status === 'mismatch') return `，逐 SKU 对账不一致 ${reconciliation.mismatches.length} 项`;
+  return '，自动对账未完成';
+}
+
+/**
+ * 草稿创建成功后，立即回读微信小店草稿并对每个 SKU 售价做逐条对账。
+ *
+ * 关键边界：回读或对账失败不推翻「草稿已创建」这一事实，也不抛出异常——
+ * 创建结果会带着对账状态如实返回给调用方（verified / mismatch / failed），
+ * 由用户决定保留还是删除，绝不把「请求已发送」包装成完整成功。
+ */
+async function reconcileCreatedDraftSkuPrices(
+  client: WxShopListingClient,
+  productId: string,
+  request: WxProductDraftBoxPreparedRequest,
+  logger: ReturnType<typeof createDiagnosticLogger>,
+  accountId: string,
+  copyId: string,
+): Promise<WxProductDraftSkuReconciliation> {
+  try {
+    const detail = await client.getProductDetailFull(productId);
+    const reconciliation = reconcileWxDraftSkuPrices(request.skus, detail.skus ?? []);
+    if (reconciliation.status === 'verified') {
+      logger.info('微信小店草稿逐 SKU 售价对账通过', {
+        accountId,
+        copyId,
+        productId,
+        skuCount: reconciliation.actualSkuCount,
+      });
+    } else {
+      logger.warn('微信小店草稿逐 SKU 售价对账不一致', {
+        accountId,
+        copyId,
+        productId,
+        mismatchCount: reconciliation.mismatches.length,
+        expectedSkuCount: reconciliation.expectedSkuCount,
+        actualSkuCount: reconciliation.actualSkuCount,
+      });
+    }
+    return reconciliation;
+  } catch (error) {
+    const message = errorMessage(error, '创建后回读微信小店草稿失败');
+    logger.warn('创建后回读微信小店草稿失败，未能逐 SKU 对账，草稿已创建', {
+      accountId,
+      copyId,
+      productId,
+      error: message,
+    });
+    return {
+      status: 'failed',
+      expectedSkuCount: request.skus.length,
+      actualSkuCount: 0,
+      mismatches: [],
+      error: message,
+    };
+  }
 }
 
 function leafCategoryId(catIds: string[]): string {
@@ -264,7 +327,7 @@ async function resolveWxDraftProductAttributes(
   const loadCategoryRule = dependencies.getCategoryProductRule || defaultGetCategoryProductRule;
   const categoryRule = await loadCategoryRule(catId);
   if (!categoryRule) {
-    throw new Error(`微信小店类目 ${catId} 的发品规则未缓存，请先在设置的基础数据中下载云端类目数据`);
+    throw new Error(`微信小店类目 ${catId} 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」`);
   }
   logger.info('开始按本地微信类目规则处理商品参数', {
     catId,
@@ -434,6 +497,14 @@ export async function createPreparedWxDraftBoxProduct(
     const getClient = dependencies.getClient || defaultGetClient;
     const client = await getClient(input.accountId);
     const created = await client.addProduct(input.request);
+    const skuReconciliation = await reconcileCreatedDraftSkuPrices(
+      client,
+      created.productId,
+      input.request,
+      logger,
+      input.accountId,
+      input.copyId,
+    );
     const result: WxProductDraftCreationResult = {
       accountId: input.accountId,
       copyId: input.copyId,
@@ -441,14 +512,17 @@ export async function createPreparedWxDraftBoxProduct(
       createTime: created.createTime,
       listing: 0,
       uploadedImageCount: input.uploadedImageCount,
+      skuReconciliation,
     };
 
+    const reconciliationDetail = describeReconciliationStatus(skuReconciliation);
     await recordCompleted({
       ...activityBase,
       title: '微信小店商品草稿创建完成',
-      detail: `${input.request.title}，商品 ID：${created.productId}`,
+      detail: `${input.request.title}，商品 ID：${created.productId}${reconciliationDetail}`,
       summary: {
         uploadedImages: input.uploadedImageCount,
+        skuReconciliation: skuReconciliation.status,
       },
     });
     try {

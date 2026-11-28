@@ -408,19 +408,13 @@ npm run compile
 
 Expected: PASS. If it fails because of pre-existing unrelated scheduler changes, inspect the errors and separate unrelated failures from product copy regressions.
 
-- [ ] **Step 2: Start WXT dev server when needed**
+- [ ] **Step 2: Build and load the extension**
 
-Run:
-
-```bash
-npm run dev
-```
-
-Expected: WXT dev server starts and opens the Chrome development profile.
+Run `npm run build`, then load or reload `output/chrome-mv3` in the Chrome window already in use.
 
 - [ ] **Step 3: Manual page verification**
 
-In the WXT dashboard:
+In the extension dashboard:
 
 - 复制商品 displays the left account list.
 - Clicking an account switches current account and resets the wizard.

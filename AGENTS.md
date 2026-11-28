@@ -45,8 +45,7 @@ Chrome Manifest V3 插件，帮助商户管理微信小店铺，提供订单管�
 ## 构建、测试与开发命令
 
 - `npm install` 安装依赖并运行 `wxt prepare`。
-- `npm run dev` 启动 Chrome 目标的 WXT 开发服务器。
-- `npm run dev:firefox` 启动 Firefox 目标的开发模式。
+- 联调使用用户已经打开的日常 Chrome；热重载与正式构建均不启动、重启或接管浏览器。
 - `npm run compile` 运行 `tsc --noEmit` 做 TypeScript 校验。
 - `npm test` 运行 `tests/` 下的 `node:test` 测试（详见 `docs/ai_guides/testing.md`）。
 - `npm run build` 构建 Chrome 插件包；`npm run build:firefox` 构建 Firefox 版本。
@@ -68,7 +67,7 @@ Chrome Manifest V3 插件，帮助商户管理微信小店铺，提供订单管�
 **横切指南（改目录结构 / 联调 / 写测试时必读）：**
 
 - 改目录布局、新增入口、调整模块归属、决定数据存哪 → `docs/ai_guides/project-structure.md`（含存储仓储 + 持久化分层）
-- 改完代码不确定要不要刷页 / reload 插件 / 重启 dev server → `docs/ai_guides/dev-reload.md`（含 WXT 开发浏览器约定）
+- 安装或更新扩展、排查后台日志 → `docs/ai_guides/extension-reload.md`
 - 写测试、跑测试、踩 `OrderStatus` enum 的坑、补用例 → `docs/ai_guides/testing.md`
 
 **领域指南（改对应业务域时必读）：**

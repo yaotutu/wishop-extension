@@ -783,6 +783,36 @@ export interface CreatePreparedWxDraftBoxProductInput {
   autoSourceBinding?: boolean;
 }
 
+/**
+ * 逐 SKU 对账发现的一项不一致。
+ * skuLabel 是给人看的 SKU 标识（优先 sku_code，其次规格文本，最后序号）；
+ * 价格字段以分为单位，未知时不填。
+ */
+export interface WxProductDraftSkuReconciliationMismatch {
+  skuLabel: string;
+  reason: string;
+  expectedSalePriceFen?: number;
+  actualSalePriceFen?: number;
+}
+
+/**
+ * 草稿创建后的逐 SKU 售价对账结果。
+ *
+ * status 语义分开「创建」和「核对」两件事：
+ * - verified：回读成功且每个 SKU 售价与提交数据一致。
+ * - mismatch：草稿已创建，但回读发现价格或 SKU 集合对不上（核心核对失败）。
+ * - failed：草稿已创建，但回读本身失败，核对未完成（结果不明）。
+ * 对账失败不推翻「草稿已创建」这一事实，由调用方决定保留还是删除。
+ */
+export interface WxProductDraftSkuReconciliation {
+  status: 'verified' | 'mismatch' | 'failed';
+  expectedSkuCount: number;
+  actualSkuCount: number;
+  mismatches: WxProductDraftSkuReconciliationMismatch[];
+  /** status=failed 时回读失败的原因。 */
+  error?: string;
+}
+
 export interface WxProductDraftCreationResult {
   accountId: string;
   copyId: string;
@@ -790,6 +820,8 @@ export interface WxProductDraftCreationResult {
   createTime?: string;
   listing: 0;
   uploadedImageCount: number;
+  /** 创建后回读逐 SKU 对账的结果；旧记录或未执行对账时缺省。 */
+  skuReconciliation?: WxProductDraftSkuReconciliation;
 }
 
 export interface DeleteCreatedWxDraftBoxProductInput {

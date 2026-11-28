@@ -24,7 +24,7 @@ ActivityLog 只有一个事实入口：`src/background/activity-logs/activity-lo
 
 1. 用户日常只看页面右下角“日志中心”，那里只展示 ActivityLog。
 2. 开发排查后台完整过程只看 Chrome 扩展的 Service Worker 控制台，那里同时包含 ActivityLog 镜像和 DiagnosticLogger 细节。
-3. `npm run dev` 终端只看 WXT 启动、编译、热更新和构建错误，不承担业务日志观察职责。
+3. 构建终端只看编译和构建错误，不承担业务日志观察职责。
 4. React 页面控制台只排查后台管理页 UI 问题。
 
 ## 通知规则

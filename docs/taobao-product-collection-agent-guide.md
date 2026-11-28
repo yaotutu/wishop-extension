@@ -4,7 +4,7 @@
 
 ## 目标
 
-复制商品模块的核心输入是一个淘宝或天猫商品 URL，输出是后续可映射到微信小店草稿箱商品的结构化商品数据。当前阶段先完成淘宝侧采集和本地保存，微信小店提交逻辑后续再接入。
+复制商品模块的核心输入是一个淘宝或天猫商品 URL，输出是后续可映射到微信小店草稿箱商品的结构化商品数据。当前链路已经覆盖「淘宝侧采集 → 类目/属性映射 → 图片上传 → `listing=0` 草稿创建 → 创建后逐 SKU 对账」，正式提审（listing=1）不在本分支范围内。
 
 采集结果至少应覆盖：
 
@@ -36,7 +36,25 @@
   -> adapter 转换成 TaobaoProductSnapshot
   -> background 保存为 ProductCopyRecord
   -> 复制商品页面展示本地采集结果
+  -> （后续步骤）草稿数据生成 → listing=0 草稿创建
+  -> 创建后回读微信小店草稿，逐 SKU 比对售价
 ```
+
+## 创建后逐 SKU 对账（核心门槛）
+
+草稿创建成功不等于搬运成功：错的金额比没有金额更危险。`createPreparedWxDraftBoxProduct`
+创建草稿后会立即调用 `getProductDetailFull` 回读，并用
+`product-copy-wx-draft-reconciliation.ts` 的纯函数对账：
+
+- 对账键优先 `sku_code`（每个提交 SKU 都带，微信回读会回显），缺失时用
+  结构化 SKU 属性排序签名兜底；回读多出的 SKU、缺价的 SKU、价格不一致的
+  SKU 都计为不一致。
+- 对账状态与创建状态分开报告：`verified`（通过）/ `mismatch`（已创建但
+  核对不一致）/ `failed`（已创建但回读失败、结果不明）。对账失败不推翻
+  「草稿已创建」的事实，不自动删除，由用户在完成页决定保留或删除。
+- 微信 `/channels/ec/product/get` 的 `skus[]` 字段契约（sku_code、
+  sale_price 单位为分、未录入字段可能不返回）以官方文档为准，已对照
+  2026-10 语料核实。
 
 ## 为什么使用 MAIN world
 

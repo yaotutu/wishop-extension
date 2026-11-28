@@ -97,6 +97,12 @@ export const DEFAULT_PURCHASE_LINK_SETTINGS: PurchaseLinkSettings = {
   enabledSources: [...LINK_SOURCE_DEFAULT_ENABLED],
 };
 
+/** 配置表单的建议值；保存前不会启用该服务，也不会配置密钥。 */
+export const AI_SERVICE_SETUP_SUGGESTION = {
+  baseUrl: 'http://192.168.55.195:3425/v1',
+  model: 'minimax-cn/MiniMax-M3.1-Flash',
+} as const;
+
 export const DEFAULT_AI_SERVICE_SETTINGS: AiServiceSettings = {
   baseUrl: '',
   apiKey: '',

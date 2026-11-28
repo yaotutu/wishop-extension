@@ -16,7 +16,6 @@ npm ci
 ## Development
 
 ```bash
-npm run dev
 npm test
 npm run compile
 npm run build
@@ -28,7 +27,7 @@ npm run build
 npm run verify
 ```
 
-真实 Chrome 主流程验收步骤见 [Chrome 回归清单](docs/chrome-regression-checklist.md)。涉及 background、content script、依赖或 manifest 的修改，需要重启开发服务器、重新加载插件并重新打开淘宝/天猫目标页面。
+日常联调的热重载和正式构建的加载方式见 [扩展加载与更新](docs/ai_guides/extension-reload.md)。真实 Chrome 主流程验收步骤见 [Chrome 回归清单](docs/chrome-regression-checklist.md)。
 
 ## Release
 
