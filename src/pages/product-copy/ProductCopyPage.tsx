@@ -47,6 +47,8 @@ import type {
 type ProductCopyWizardStep = 'input' | 'collectionPreview' | 'parameterSettings' | 'draftPreview' | 'completed';
 
 interface ProductCopyPageProps {
+  libraryProduct?: ProductCopyRecord;
+  onChooseLibraryProduct?: () => void;
   accountId: string;
   onNavigateToStoreManagement?: () => void;
 }
@@ -726,7 +728,7 @@ function renderCategorySuggestion(suggestion: WxProductDraftSuggestionResult | n
   );
 }
 
-const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigateToStoreManagement }) => {
+const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigateToStoreManagement, libraryProduct, onChooseLibraryProduct }) => {
   const [form] = Form.useForm<{ url: string }>();
   const [parameterForm] = Form.useForm<ProductCopyParameterFormValues>();
   const queryClient = useQueryClient();
@@ -880,7 +882,11 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
   // 顶部目标店铺切换后必须清空当前向导，避免把上一个账号准备好的草稿请求提交到新账号下。
   useEffect(() => {
     resetWizard();
-  }, [accountId, resetWizard]);
+    if (libraryProduct) {
+      setCopyRecord(libraryProduct);
+      setCurrentStep('collectionPreview');
+    }
+  }, [accountId, libraryProduct, resetWizard]);
 
   useEffect(() => {
     if (!defaultSettingsQuery.data) return;
@@ -1045,6 +1051,8 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
       throw new Error(detail);
     }
     setDraftDeleteResult(deleteResult);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProducts(result.accountId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProductsForCopy(result.copyId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(result.accountId, result.copyId) });
     message.success('测试商品已删除');
   }, [queryClient]);
@@ -1075,7 +1083,9 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
       setDraftDeleteResult(null);
       setDraftCreationStatus(null);
       setCurrentStep('completed');
-      void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(accountId, result.copyId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProduct(result.accountId, result.copyId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProducts(result.accountId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.productCopy.createdProductsForCopy(result.copyId) });
       // 草稿创建与逐 SKU 对账分开报告：价格核对不一致时不能只报「创建成功」。
       const reconciliation = result.skuReconciliation;
       if (reconciliation?.status === 'mismatch') {
@@ -1099,7 +1109,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
         current => [listing, ...(current || []).filter(item => item.id !== listing.id)],
       );
 
-      if (activeCollectionUrl && listing.sourceUrl !== activeCollectionUrl) return;
+      if (!activeCollectionUrl || listing.sourceUrl !== activeCollectionUrl) return;
       parameterForm.setFieldsValue(defaultParameterValues(defaultSettingsQuery.data));
       setActiveSession(null);
       setCopyRecord(listing);
@@ -1114,12 +1124,12 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
       message.success('商品采集完成');
     });
     const cleanupFailed = extensionApi.productCopy.onFailed(payload => {
-      if (activeCollectionUrl && payload.url !== activeCollectionUrl) return;
+      if (!activeCollectionUrl || payload.url !== activeCollectionUrl) return;
       setActiveSession(null);
       message.error(payload.error || '商品采集失败');
     });
     const cleanupChallenge = extensionApi.productCopy.onChallenge(payload => {
-      if (activeCollectionUrl && payload.url !== activeCollectionUrl) return;
+      if (!activeCollectionUrl || payload.url !== activeCollectionUrl) return;
       message.warning(payload.reason || '淘宝工作页需要登录或安全验证');
     });
     return () => {
@@ -1548,7 +1558,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
           />
         )}
         {createdProductQuery.data && (
-          <ManualPublication key={createdProductQuery.data.id} draft={createdProductQuery.data} verified={createdProductQuery.data.skuVerified === true} />
+          <ManualPublication key={createdProductQuery.data.id} draft={createdProductQuery.data} verified={createdProductQuery.data.skuVerified === true} publication={createdProductQuery.data.publication} />
         )}
         {duplicateRecord && (
           <Alert
@@ -1816,7 +1826,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
   };
 
   const renderStepContent = (): React.ReactNode => {
-    if (currentStep === 'input') return renderInputStep();
+    if (currentStep === 'input') return libraryProduct ? null : renderInputStep();
 
     if (currentStep === 'collectionPreview') {
       if (!copyRecord) {
@@ -1826,7 +1836,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
         <Space vertical size={16} style={{ width: '100%' }}>
           {renderCollectionPreview(copyRecord)}
           <div style={actionBarStyle}>
-            <Button onClick={resetWizard}>重新采集</Button>
+            <Button onClick={libraryProduct ? onChooseLibraryProduct : resetWizard}>{libraryProduct ? '更换商品' : '重新采集'}</Button>
             <Space>
               <Button
                 icon={<RobotOutlined />}
@@ -1940,7 +1950,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
           />
         )}
         {!draftDeleteResult?.deleted && <ManualPublication key={draftSubmittedResult.productId} draft={draftSubmittedResult} verified={reconciliation?.status === 'verified'} />}
-        <Button onClick={resetWizard}>继续复制商品</Button>
+        <Button onClick={libraryProduct ? onChooseLibraryProduct : resetWizard}>{libraryProduct ? '选择其他商品' : '继续复制商品'}</Button>
       </Space>
     );
   };
@@ -1949,7 +1959,8 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
     <div className="workspace-page">
       <Card>
         <Space vertical size="large" className="copy-stage">
-          <Steps size="small" current={wizardStepIndex[currentStep]} items={wizardItems} />
+          <Steps size="small" current={libraryProduct ? Math.max(0, wizardStepIndex[currentStep] - 1) : wizardStepIndex[currentStep]}
+            items={libraryProduct ? wizardItems?.slice(1) : wizardItems} />
           <section aria-labelledby="copy-stage-heading">
             <Typography.Title level={4} id="copy-stage-heading">
               {wizardItems?.[wizardStepIndex[currentStep]]?.title}

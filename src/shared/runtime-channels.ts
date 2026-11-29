@@ -60,10 +60,15 @@ export interface RuntimeChannels {
   'products:getQrcode': { args: [accountId: string, productId: string]; result: ProductQrcodeResult };
 
   'productCopy:publication': { args: [accountId: string, copyId: string, productId: string, action: ProductCopyPublicationAction]; result: ProductCopyPublication };
+  'productCopy:getBatch': { args: []; result: import('./types.ts').ProductCopyBatch };
+  'productCopy:updateBatch': { args: [command: import('./types.ts').ProductCopyBatchCommand]; result: import('./types.ts').ProductCopyBatch };
+  'shopCollection:collect': { args: [url: string, resumeTabId?: number]; result: { tabId: number; links: string[]; reason: 'complete' | 'verification' | 'no_items' | 'unconfirmed' | 'loading_stalled' } };
   'productCopy:list': { args: []; result: ProductCopyRecord[] };
   'productCopy:remove': { args: [copyId: string]; result: void };
   'productCopy:getDraftParameterOptions': { args: [accountId: string]; result: ProductCopyDraftParameterOptions };
   'productCopy:getCategoryReuse': { args: [copyId: string]; result: import('./types.ts').ProductCopyCategoryReuse };
+  'productCopy:listCreatedProductsForCopy': { args: [copyId: string]; result: ProductCopyCreatedProductRecord[] },
+  'productCopy:listCreatedProducts': { args: [accountId: string]; result: ProductCopyCreatedProductRecord[] },
   'productCopy:getCreatedProduct': { args: [accountId: string, copyId: string]; result: ProductCopyCreatedProductRecord | null };
   'productCopy:getDefaultSettings': { args: [accountId: string]; result: ProductCopyDefaultSettings };
   'productCopy:saveDefaultSettings': { args: [accountId: string, patch: ProductCopyDefaultSettingsPatch]; result: ProductCopyDefaultSettings };

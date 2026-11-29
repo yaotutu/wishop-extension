@@ -538,6 +538,7 @@ export interface ProductCopyRecord extends TaobaoProductSnapshot {
 }
 
 export interface ProductCopyCreatedProductRecord {
+  publication?: ProductCopyPublication;
   /** 旧记录没有核对证据，只能查询发布状态，不能直接提审。 */
   skuVerified?: boolean;
   id: string;
@@ -551,6 +552,28 @@ export interface ProductCopyCreatedProductRecord {
   createdAt: number;
   updatedAt: number;
 }
+
+export interface ProductCopyBatchItem {
+  key: string;
+  url: string;
+  status: 'pending' | 'collecting' | 'completed' | 'failed';
+  sessionId?: string;
+  copyId?: string;
+  error?: string;
+}
+
+export interface ProductCopyBatch {
+  items: ProductCopyBatchItem[];
+  running: boolean;
+  intervalMinutes: number;
+  nextAt: number;
+  pauseReason?: string;
+}
+
+export type ProductCopyBatchCommand =
+  | { action: 'add'; links: string; intervalMinutes: number }
+  | { action: 'resume' | 'pause' }
+  | { action: 'retry'; key: string };
 
 export interface CreateProductCopySessionInput {
   url: string;

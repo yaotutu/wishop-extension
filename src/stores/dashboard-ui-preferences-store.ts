@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 /** 工作台可保存的导航位置。历史模块会在读取偏好时回退到商品复制。 */
-export type DashboardModuleType = 'productCopy' | 'storeManagement' | 'settings';
+export type DashboardModuleType = 'productCopy' | 'storeManagement' | 'settings' | 'productLibrary' | 'productPublishing' | 'shopCollection';
 
 interface DashboardUiPreferences {
   activeModule: DashboardModuleType;
@@ -17,7 +17,7 @@ const STORAGE_KEY = 'dashboardUiPreferences';
 const DEFAULT_PREFERENCES: DashboardUiPreferences = {
   activeModule: 'productCopy',
 };
-const MODULES = new Set<DashboardModuleType>(['productCopy', 'storeManagement', 'settings']);
+const MODULES = new Set<DashboardModuleType>(['productCopy', 'storeManagement', 'settings', 'productLibrary', 'productPublishing', 'shopCollection']);
 
 function parsePreferences(value: unknown): DashboardUiPreferences {
   const saved = value as Partial<DashboardUiPreferences> | undefined;

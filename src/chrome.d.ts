@@ -22,6 +22,10 @@ declare namespace chrome {
   }
 
   namespace storage {
+    const session: {
+      get(keys: string[]): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+    };
     namespace local {
       function get(keys?: string[] | Record<string, unknown> | string | null): Promise<Record<string, any>>;
       function set(items: Record<string, unknown>): Promise<void>;
@@ -53,10 +57,19 @@ declare namespace chrome {
   // Chrome 的标签页组 API，用于给扩展工作页添加浏览器原生标记。
   namespace tabGroups {
     const TAB_GROUP_ID_NONE: -1;
+    function query(queryInfo: { title?: string; color?: 'blue' }): Promise<Array<{ id: number }>>;
     function update(groupId: number, properties: {
       title?: string;
       color?: 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
     }): Promise<unknown>;
+  }
+
+  namespace scripting {
+    function executeScript<Args extends unknown[], Result>(options: {
+      target: { tabId: number };
+      func: (...args: Args) => Promise<Result>;
+      args: Args;
+    }): Promise<Array<{ result?: Result }>>;
   }
 
   namespace tabs {
@@ -73,6 +86,7 @@ declare namespace chrome {
     }
 
     function group(options: { tabIds: number | number[] }): Promise<number>;
+    function get(tabId: number): Promise<Tab>;
     function query(queryInfo: { url?: string; active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function update(tabId: number, updateProperties: { active?: boolean; url?: string }): Promise<Tab>;
     function create(createProperties: { url: string; active?: boolean }): Promise<Tab>;

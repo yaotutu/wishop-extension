@@ -14,7 +14,7 @@ test('dashboard exposes product copy with the selected shop', () => {
   const moduleListMatch = layoutSource.match(/const MODULES:[\s\S]*?=\s*\[([\s\S]*?)\];/);
   assert.ok(moduleListMatch, 'Layout should declare a MODULES list');
   const moduleList = moduleListMatch![1];
-  assert.match(moduleList, /key: 'productCopy', label: '复制商品'/, 'productCopy must be a top-level module');
+  assert.match(moduleList, /key: 'productCopy', label: '单链接复制'/, 'productCopy must be a top-level module');
   assert.doesNotMatch(moduleList, /key: 'orders'/, 'orders module has been removed in product-copy-only build');
   assert.doesNotMatch(moduleList, /key: 'commonFunctions'/, 'commonFunctions (product audit) has been removed');
   assert.doesNotMatch(moduleList, /key: 'scheduledJobs'/, 'scheduledJobs has been removed');

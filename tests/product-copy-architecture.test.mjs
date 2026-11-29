@@ -21,7 +21,7 @@ test('product copy is the only top-level dashboard module in product-copy-only b
 
   assert.equal(existsSync(resolve(root, 'src/pages/product-copy/ProductCopyPage.tsx')), true);
   assert.match(layout, /lazy\(\(\) => import\('\.\.\/pages\/product-copy\/ProductCopyPage'\)\)/);
-  assert.match(layout, /\{ key: 'productCopy', label: '复制商品' \}/);
+  assert.match(layout, /\{ key: 'productCopy', label: '单链接复制' \}/);
   assert.match(layout, /activeModule === 'productCopy'/);
   assert.match(preferences, /'productCopy'/);
   // product-copy-only build 已经删了 commonFunctions / ProductAuditPage。

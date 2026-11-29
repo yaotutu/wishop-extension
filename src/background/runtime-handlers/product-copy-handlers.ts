@@ -1,3 +1,5 @@
+import { collectShopLinks } from '../services/shop-collection-service.ts';
+import { readProductCopyBatch, updateProductCopyBatch } from '../services/product-copy-batch-service.ts';
 import { getProductCopyCategoryReuse } from '../services/product-copy-reuse-service.ts';
 import type {
   CreatePreparedWxDraftBoxProductInput,
@@ -11,7 +13,7 @@ import type {
   TaobaoSecurityChallengeSnapshot,
 } from '../../shared/types.ts';
 import type { RuntimeHandlerMap } from '../router/runtime-router.ts';
-import { getProductCopyCreatedProduct } from '../store/product-copy-created-product-repository.ts';
+import { getProductCopyCreatedProduct, listCreatedProductsForCopy, listProductCopyCreatedProducts, saveProductCopyPublication } from '../store/product-copy-created-product-repository.ts';
 import {
   getProductCopyDefaultSettings,
   saveProductCopyDefaultSettings,
@@ -43,21 +45,43 @@ export function createProductCopyRuntimeHandlers(
   getCurrentTabSession: GetCurrentTabSession,
 ): RuntimeHandlerMap {
   return {
+    async 'shopCollection:collect'([url, resumeTabId]) {
+      if (typeof url !== 'string') throw new Error('请输入店铺地址');
+      // An already-open dashboard may still send null from the previous build.
+      if (resumeTabId == null) return collectShopLinks(url);
+      if (typeof resumeTabId !== 'number' || !Number.isSafeInteger(resumeTabId) || resumeTabId < 0) {
+        throw new Error('无效的店铺标签页');
+      }
+      return collectShopLinks(url, resumeTabId);
+    },
+    async 'productCopy:getBatch'() { return readProductCopyBatch(); },
+    async 'productCopy:updateBatch'([command]) {
+      return updateProductCopyBatch(command as import('../../shared/types.ts').ProductCopyBatchCommand);
+    },
     async 'productCopy:getCategoryReuse'([copyId]) {
       return getProductCopyCategoryReuse(copyId as string);
+    },
+    async 'productCopy:listCreatedProductsForCopy'([copyId]) {
+      if (typeof copyId !== 'string' || !copyId) throw new Error('请先选择本地商品');
+      return listCreatedProductsForCopy(copyId);
+    },
+    async 'productCopy:listCreatedProducts'([accountId]) {
+      if (typeof accountId !== 'string' || !accountId) throw new Error('请先选择目标微信小店');
+      return listProductCopyCreatedProducts(accountId);
     },
     async 'productCopy:publication'([accountId, copyId, productId, action]) {
       if (typeof accountId !== 'string' || !accountId || typeof copyId !== 'string' || !copyId || typeof productId !== 'string' || !/^\d+$/u.test(productId)) {
         throw new Error('缺少有效的店铺或商品 ID');
       }
       if (action !== 'check' && action !== 'submit') throw new Error('不支持的发布操作');
-      if (action === 'submit') {
-        const localDraft = await getProductCopyCreatedProduct(accountId, copyId);
-        if (localDraft?.productId !== productId || !localDraft.skuVerified) {
-          throw new Error('当前草稿缺少通过的逐 SKU 对账记录，不能提审');
-        }
+      const localDraft = await getProductCopyCreatedProduct(accountId, copyId);
+      if (localDraft?.productId !== productId) throw new Error('该微信商品与当前店铺和本地商品的上架记录不匹配');
+      if (action === 'submit' && !localDraft.skuVerified) {
+        throw new Error('当前草稿缺少通过的逐 SKU 对账记录，不能提审');
       }
-      return runPublicationAction(await getListingClient(accountId), productId, action);
+      const publication = await runPublicationAction(await getListingClient(accountId), productId, action);
+      await saveProductCopyPublication(accountId, copyId, productId, publication);
+      return publication;
     },
     async 'productCopy:list'() {
       return productCopyRecordStore.list();

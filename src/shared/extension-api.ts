@@ -82,7 +82,15 @@ export const extensionApi = {
   products: {
     getQrcode: (accountId: string, productId: string): Promise<ProductQrcodeResult> => invoke('products:getQrcode', accountId, productId),
   },
+  shopCollection: {
+    // Chrome serializes undefined array entries as null. Omit the ID for a new task.
+    collect: (url: string, resumeTabId?: number) => resumeTabId === undefined
+      ? invoke('shopCollection:collect', url)
+      : invoke('shopCollection:collect', url, resumeTabId),
+  },
   productCopy: {
+    getBatch: () => invoke('productCopy:getBatch'),
+    updateBatch: (command: import('./types').ProductCopyBatchCommand) => invoke('productCopy:updateBatch', command),
     publication: (accountId: string, copyId: string, productId: string, action: ProductCopyPublicationAction): Promise<ProductCopyPublication> =>
       invoke('productCopy:publication', accountId, copyId, productId, action),
     list: (): Promise<ProductCopyRecord[]> => invoke('productCopy:list'),
@@ -90,6 +98,8 @@ export const extensionApi = {
     getDraftParameterOptions: (accountId: string): Promise<ProductCopyDraftParameterOptions> =>
       invoke('productCopy:getDraftParameterOptions', accountId),
     getCategoryReuse: (copyId: string) => invoke('productCopy:getCategoryReuse', copyId),
+    listCreatedProductsForCopy: (copyId: string) => invoke('productCopy:listCreatedProductsForCopy', copyId),
+    listCreatedProducts: (accountId: string) => invoke('productCopy:listCreatedProducts', accountId),
     getCreatedProduct: (accountId: string, copyId: string): Promise<ProductCopyCreatedProductRecord | null> =>
       invoke('productCopy:getCreatedProduct', accountId, copyId),
     getDefaultSettings: (accountId: string): Promise<ProductCopyDefaultSettings> =>

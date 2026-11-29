@@ -19,7 +19,7 @@ import {
   removeProductCopyRecord,
   saveProductCopyRecord,
 } from '../store/product-copy-record-repository.ts';
-import { activateTaobaoWorkTab, openTaobaoWorkTab } from '../taobao-workspace/work-tab-service.ts';
+import { activateTaobaoWorkTab, openTaobaoWorkTab, restoreTaobaoTaskWorkTab } from '../taobao-workspace/work-tab-service.ts';
 import { enrichTaobaoProductSnapshotWithItemcat } from './taobao-itemcat-lookup.ts';
 import { requireTaobaoLoggedIn } from '../taobao-login/taobao-login-service.ts';
 
@@ -30,11 +30,35 @@ const queuedSessionIds: string[] = [];
 let activeSessionId: string | undefined;
 let startingNextSession = false;
 
+// Chrome 会回收空闲 worker。当前会话和最近的终态跨 worker 保留，关闭浏览器后自动清除。
+const SESSION_KEY = 'productCopy.activeSession.v1';
+let hydration: Promise<void> | undefined;
+
+export function restoreProductCopySession(): Promise<void> {
+  hydration ??= (async () => {
+    const stored = await chrome.storage.session?.get([SESSION_KEY]);
+    const session = stored?.[SESSION_KEY] as ProductCopySession | undefined;
+    if (!session || session.expiresAt <= Date.now()) return;
+    sessions.set(session.id, session);
+    if (session.tabId !== undefined) {
+      restoreTaobaoTaskWorkTab(session.tabId);
+      if (!isTerminalSession(session)) sessionIdByTabId.set(session.tabId, session.id);
+    }
+    if (!isTerminalSession(session)) activeSessionId = session.id;
+  })();
+  return hydration;
+}
+
+async function persistSession(session: ProductCopySession): Promise<void> {
+  if (session.tabId === undefined && activeSessionId !== session.id) return;
+  await chrome.storage.session?.set({ [SESSION_KEY]: session });
+}
+
 function now(): number {
   return Date.now();
 }
 
-function normalizeTaobaoProductUrl(rawUrl: string): string {
+export function normalizeTaobaoProductUrl(rawUrl: string): string {
   let url: URL;
   try {
     url = new URL(rawUrl.trim());
@@ -44,7 +68,7 @@ function normalizeTaobaoProductUrl(rawUrl: string): string {
   const host = url.hostname.toLowerCase();
   const isTaobao = host === 'item.taobao.com';
   const isTmall = host === 'detail.tmall.com' || host.endsWith('.tmall.com');
-  if ((!isTaobao && !isTmall) || !url.searchParams.get('id')) {
+  if (!['http:', 'https:'].includes(url.protocol) || (!isTaobao && !isTmall) || !/^\d+$/u.test(url.searchParams.get('id')?.trim() ?? '')) {
     throw new Error('请输入淘宝或天猫商品详情页链接');
   }
   const normalized = new URL(`${url.protocol}//${url.hostname}${url.pathname}`);
@@ -74,6 +98,18 @@ function pruneExpiredSessions(): void {
 function getFreshSession(sessionId: string): ProductCopySession | undefined {
   pruneExpiredSessions();
   return sessions.get(sessionId);
+}
+
+/** 批量队列观察现有采集会话的状态，采集和本地保存仍走同一入口。 */
+export const getProductCopySession = getFreshSession;
+let batchSessionObserver: ((session: ProductCopySession) => Promise<void>) | undefined;
+
+export function observeProductCopyBatchSessions(observer: (session: ProductCopySession) => Promise<void>): void {
+  batchSessionObserver = observer;
+}
+
+function notifyBatch(session: ProductCopySession): void {
+  void batchSessionObserver?.(session).catch(error => console.error('更新批量采集状态失败', error));
 }
 
 function isTerminalSession(session: ProductCopySession): boolean {
@@ -163,6 +199,7 @@ export async function openProductCopySession(
   input: CreateProductCopySessionInput,
 ): Promise<ProductCopySession> {
   // 前置登录态 gate：未登录直接拒绝，不查复用、不建会话、不入队。
+  await restoreProductCopySession();
   await requireTaobaoLoggedIn();
   const url = normalizeTaobaoProductUrl(input.url);
   pruneExpiredSessions();
@@ -203,15 +240,18 @@ export async function bindProductCopySessionToTab(
   sessionId: string,
   tabId: number,
 ): Promise<ProductCopySession> {
+  await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
   const next = { ...session, tabId, status: 'opened' as const, updatedAt: now() };
   sessions.set(sessionId, next);
   sessionIdByTabId.set(tabId, sessionId);
+  await persistSession(next);
   return next;
 }
 
 export async function getProductCopySessionByTab(tabId: number): Promise<ProductCopySession | null> {
+  await restoreProductCopySession();
   const sessionId = sessionIdByTabId.get(tabId);
   if (!sessionId) return null;
   return getFreshSession(sessionId) || null;
@@ -222,10 +262,12 @@ export async function updateProductCopySessionStatus(
   status: ProductCopySessionStatus,
   lastError?: string,
 ): Promise<ProductCopySession> {
+  await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
   const next = { ...session, status, lastError, updatedAt: now() };
   sessions.set(sessionId, next);
+  await persistSession(next);
   return next;
 }
 
@@ -233,6 +275,7 @@ export async function reportProductCopyChallenge(
   sessionId: string,
   snapshot: TaobaoSecurityChallengeSnapshot,
 ): Promise<ProductCopySession> {
+  await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
   const next: ProductCopySession = {
@@ -243,6 +286,7 @@ export async function reportProductCopyChallenge(
     updatedAt: now(),
   };
   sessions.set(sessionId, next);
+  await persistSession(next);
   void recordActivityWaitingUser({
     ...productCopyLogBase(next),
     title: '淘宝商品采集需要用户处理验证',
@@ -256,11 +300,13 @@ export async function reportProductCopyChallenge(
     url: next.url,
     reason: next.lastError,
   });
+  notifyBatch(next);
   await activateTaobaoWorkTab();
   return next;
 }
 
 export async function resolveProductCopyChallenge(sessionId: string): Promise<ProductCopySession> {
+  await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
   const next: ProductCopySession = {
@@ -271,6 +317,7 @@ export async function resolveProductCopyChallenge(sessionId: string): Promise<Pr
     updatedAt: now(),
   };
   sessions.set(sessionId, next);
+  await persistSession(next);
   return next;
 }
 
@@ -278,6 +325,7 @@ export async function completeProductCopySession(
   sessionId: string,
   snapshot: TaobaoProductSnapshot,
 ): Promise<ProductCopyRecord> {
+  await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
   const enrichedSnapshot = await enrichTaobaoProductSnapshotWithItemcat(snapshot);
@@ -290,6 +338,7 @@ export async function completeProductCopySession(
     updatedAt: now(),
   };
   sessions.set(sessionId, next);
+  await persistSession(next);
   if (activeSessionId === sessionId) activeSessionId = undefined;
   void recordActivityCompleted({
     ...productCopyLogBase(next),
@@ -297,6 +346,7 @@ export async function completeProductCopySession(
     detail: `${listing.title || listing.identity.itemId}，SKU ${listing.sku.matrix.length} 个，参数 ${listing.params.length} 项`,
   });
   emitProductCopyEvent('productCopy:completed', listing);
+  notifyBatch(next);
   void startNextQueuedSession().catch(() => {});
   return listing;
 }
@@ -312,6 +362,7 @@ export async function failProductCopySession(
     title: '淘宝商品采集失败',
     error: { message: error },
   });
+  notifyBatch(session);
   emitProductCopyEvent('productCopy:failed', {
     url: session.url,
     error,
@@ -321,7 +372,8 @@ export async function failProductCopySession(
 }
 
 export function installProductCopyTabCleanup(): void {
-  chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.tabs.onRemoved.addListener(async (tabId) => {
+    await restoreProductCopySession();
     const sessionId = sessionIdByTabId.get(tabId);
     if (!sessionId) return;
     sessionIdByTabId.delete(tabId);
@@ -336,11 +388,13 @@ export function installProductCopyTabCleanup(): void {
       updatedAt: now(),
     };
     sessions.set(sessionId, next);
+    await persistSession({ ...next, tabId });
     void recordActivityFailed({
       ...productCopyLogBase(next),
       title: '淘宝商品采集失败',
       error: { message: next.lastError || '淘宝商品工作页已关闭' },
     });
+    notifyBatch(next);
     emitProductCopyEvent('productCopy:failed', {
       url: session.url,
       error: next.lastError,

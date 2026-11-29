@@ -10,6 +10,7 @@
  * 定时任务、心跳、订单/退款/发货等其他域相关的初始化已经全部移除。
  */
 import { installRuntimeHandlers } from '../src/background/handlers';
+import { installProductCopyBatch } from '../src/background/services/product-copy-batch-service';
 import { installProductCopyTabCleanup } from '../src/background/services/product-copy-session-service';
 import { migrateStore } from '../src/background/store';
 import { installTaobaoWorkTabCleanup } from '../src/background/taobao-workspace/work-tab-service';
@@ -21,6 +22,7 @@ export default defineBackground(() => {
   // 关闭淘宝工作台/复制商品工作台时回收内存里的会话状态。
   installProductCopyTabCleanup();
   installTaobaoWorkTabCleanup();
+  installProductCopyBatch();
 
   // 启动时迁移一次 store schema（幂等）。保留这个 hook 是为了让旧用户升级时不至于读到缺失字段。
   void migrateStore();

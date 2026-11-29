@@ -3,7 +3,13 @@ import type { TaobaoWorkspaceRole } from '../../shared/types';
 const TAOBAO_TASK_HOME_URL = 'https://buyertrade.taobao.com/trade/itemlist/list_bought_items.htm';
 const TAOBAO_SHIPPING_HOME_URL = 'https://www.taobao.com/';
 
+const TASK_GROUP_TITLE = '店小七 · 商品采集';
 const workspaceTabIds: Partial<Record<TaobaoWorkspaceRole, number>> = {};
+
+/** 后台从 Chrome 会话存储恢复任务时，继续复用原工作页。 */
+export function restoreTaobaoTaskWorkTab(tabId: number): void {
+  workspaceTabIds['background-task'] = tabId;
+}
 
 async function getExistingWorkTab(role: TaobaoWorkspaceRole): Promise<chrome.tabs.Tab | null> {
   const tabId = workspaceTabIds[role];
@@ -15,26 +21,51 @@ async function getExistingWorkTab(role: TaobaoWorkspaceRole): Promise<chrome.tab
   return null;
 }
 
+/** 扩展重载后内存里的 ID 会丢失，Chrome 标签组仍在。只认带原标记的单标签淘宝组。 */
+async function recoverGroupedTaskTab(): Promise<chrome.tabs.Tab | undefined> {
+  if (!chrome.tabGroups) return undefined;
+  try {
+    const groups = await chrome.tabGroups.query({ title: TASK_GROUP_TITLE, color: 'blue' });
+    const tabs = await chrome.tabs.query({});
+    for (const group of groups) {
+      const members = tabs.filter(tab => tab.groupId === group.id);
+      const tab = members[0];
+      if (members.length === 1 && tab?.id !== undefined && tab.url &&
+          /^https?:\/\/(?:[\w-]+\.)*(?:taobao|tmall)\.com\//u.test(tab.url)) return tab;
+    }
+  } catch {
+    // 读取标签组失败时继续走正常的打开工作页流程。
+  }
+  return undefined;
+}
+
 /** 给扩展的淘宝任务页加可见标记。已有分组由用户管理，分组失败也不耽误采集。 */
 async function markTaskTab(tab: chrome.tabs.Tab): Promise<void> {
   if (tab.id === undefined || !chrome.tabGroups || tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) return;
   try {
     const groupId = await chrome.tabs.group({ tabIds: tab.id });
-    await chrome.tabGroups.update(groupId, { title: '店小七 · 商品采集', color: 'blue' });
+    await chrome.tabGroups.update(groupId, { title: TASK_GROUP_TITLE, color: 'blue' });
   } catch {
     // 标签页可能刚被关闭，或浏览器不支持分组。标记是辅助功能。
   }
 }
 
 async function openWorkspaceTab(role: TaobaoWorkspaceRole, url: string, active: boolean): Promise<chrome.tabs.Tab> {
-  const existing = await getExistingWorkTab(role);
+  const existing = await getExistingWorkTab(role) ?? (role === 'background-task' ? await recoverGroupedTaskTab() : undefined);
   if (existing?.id !== undefined) {
-    const tab = await chrome.tabs.update(existing.id, { url, active });
-    if (active && tab.windowId !== undefined) {
-      await chrome.windows.update(tab.windowId, { focused: true });
+    let tab: chrome.tabs.Tab | undefined;
+    try {
+      tab = await chrome.tabs.update(existing.id, { url, active });
+    } catch (error) {
+      // 工作页可能在查询之后被关闭。只有确认已消失才重建，保留其他导航错误。
+      if ((await chrome.tabs.query({})).some(item => item.id === existing.id)) throw error;
     }
-    if (role === 'background-task') await markTaskTab(tab);
-    return tab;
+    if (tab) {
+      workspaceTabIds[role] = tab.id;
+      if (active && tab.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+      if (role === 'background-task') await markTaskTab(tab);
+      return tab;
+    }
   }
   const tab = await chrome.tabs.create({ url, active });
   workspaceTabIds[role] = tab.id;
@@ -50,12 +81,17 @@ export async function ensureTaobaoShippingWorkTab(): Promise<chrome.tabs.Tab> {
   return openWorkspaceTab('shipping', TAOBAO_SHIPPING_HOME_URL, false);
 }
 
-export async function ensureTaobaoTaskWorkTab(): Promise<chrome.tabs.Tab> {
-  return openWorkspaceTab('background-task', TAOBAO_TASK_HOME_URL, false);
+// 串行处理探测和采集的打开请求，避免二者同时发现工作页不存在并各建一组。
+let pendingTaskOpen = Promise.resolve();
+
+export function ensureTaobaoTaskWorkTab(): Promise<chrome.tabs.Tab> {
+  return openTaobaoWorkTab(TAOBAO_TASK_HOME_URL);
 }
 
-export async function openTaobaoWorkTab(url: string): Promise<chrome.tabs.Tab> {
-  return openWorkspaceTab('background-task', url, false);
+export function openTaobaoWorkTab(url: string): Promise<chrome.tabs.Tab> {
+  const result = pendingTaskOpen.then(() => openWorkspaceTab('background-task', url, false));
+  pendingTaskOpen = result.then(() => {}, () => {});
+  return result;
 }
 
 export async function activateTaobaoWorkTab(): Promise<void> {

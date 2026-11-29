@@ -1,8 +1,9 @@
 /** 工作台导航和目标店铺选择共享同一份账号与页面偏好。 */
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import type { ProductCopyRecord } from '../shared/types';
 import { extensionApi } from '../shared/extension-api';
 import { Button, Flex, Layout as AntLayout, Menu, Select, Space, Spin, Typography, theme } from 'antd';
-import { CopyOutlined, SettingOutlined, ShopOutlined } from '@ant-design/icons';
+import { CopyOutlined, DatabaseOutlined, RocketOutlined, SettingOutlined, ShopOutlined } from '@ant-design/icons';
 import { useAccounts } from '../hooks/useAccounts';
 import { BUILD_TIME } from '../shared/build-info';
 import { CredentialErrorProvider } from '../contexts/CredentialErrorContext';
@@ -17,14 +18,26 @@ const StoreManagementPage = lazy(() => import('../pages/store-management/StoreMa
 
 const SettingsPage = lazy(() => import('../pages/settings/SettingsPage'));
 
+const ProductLibraryPage = lazy(() => import('../pages/product-library/ProductLibraryPage'));
+
+const ProductPublishingPage = lazy(() => import('../pages/product-publishing/ProductPublishingPage'));
+
+const ShopCollectionPage = lazy(() => import('../pages/shop-collection/ShopCollectionPage'));
+
 const MODULES: { key: DashboardModuleType; label: string }[] = [
-  { key: 'productCopy', label: '复制商品' },
+  { key: 'productCopy', label: '单链接复制' },
+  { key: 'shopCollection', label: '店铺采集' },
+  { key: 'productLibrary', label: '商品采集' },
+  { key: 'productPublishing', label: '商品上架' },
   { key: 'storeManagement', label: '店铺管理' },
   { key: 'settings', label: '设置' },
 ];
 
 const moduleIcons: Record<DashboardModuleType, React.ReactNode> = {
   productCopy: <CopyOutlined />,
+  shopCollection: <ShopOutlined />,
+  productLibrary: <DatabaseOutlined />,
+  productPublishing: <RocketOutlined />,
   storeManagement: <ShopOutlined />,
   settings: <SettingOutlined />,
 };
@@ -37,6 +50,7 @@ const PageFallback: React.FC = () => (
 
 const Layout: React.FC = () => {
   const [version, setVersion] = useState('');
+  const [libraryProduct, setLibraryProduct] = useState<ProductCopyRecord>();
   const { token } = theme.useToken();
   const {
     accounts, activeAccountId, fetchAccounts, addAccount, removeAccount, switchAccount,
@@ -88,17 +102,19 @@ const Layout: React.FC = () => {
                   )}
                 </Space>
                 <Flex align="center" gap="middle" wrap="wrap" className="workspace-toolbar">
-                  <Space wrap>
-                    <Typography.Text type="secondary">目标店铺</Typography.Text>
-                    {accounts.length ? (
-                      <Select aria-label="目标店铺" className="workspace-shop-select"
-                        value={activeAccountId || undefined} placeholder="选择微信小店"
-                        options={accounts.map(({ id, name }) => ({ value: id, label: name }))}
-                        onChange={switchAccount} />
-                    ) : (
-                      <Button icon={<ShopOutlined />} onClick={goStoreManagement}>绑定微信小店</Button>
-                    )}
-                  </Space>
+                  {activeModule !== 'productLibrary' && activeModule !== 'shopCollection' && (
+                    <Space wrap>
+                      <Typography.Text type="secondary">目标店铺</Typography.Text>
+                      {accounts.length ? (
+                        <Select aria-label="目标店铺" className="workspace-shop-select"
+                          value={activeAccountId || undefined} placeholder="选择微信小店"
+                          options={accounts.map(({ id, name }) => ({ value: id, label: name }))}
+                          onChange={switchAccount} />
+                      ) : (
+                        <Button icon={<ShopOutlined />} onClick={goStoreManagement}>绑定微信小店</Button>
+                      )}
+                    </Space>
+                  )}
                   <TaobaoLoginIndicator />
                 </Flex>
               </Flex>
@@ -111,6 +127,19 @@ const Layout: React.FC = () => {
                     <ProductCopyPage accountId={activeAccountId} onNavigateToStoreManagement={goStoreManagement} />
                   </div>
                 )}
+                {activeModule === 'productLibrary' && (
+                  <ProductLibraryPage onCopy={product => {
+                    setLibraryProduct(product);
+                    setActiveModule('productPublishing');
+                  }} />
+                )}
+                {(activeModule === 'productPublishing' || (activeModule === 'settings' && libraryProduct)) && (
+                  <div hidden={activeModule !== 'productPublishing'}>
+                    <ProductPublishingPage key={activeAccountId} accountId={activeAccountId} accounts={accounts} product={libraryProduct}
+                      onSelectProduct={setLibraryProduct} onNavigateToStoreManagement={goStoreManagement} />
+                  </div>
+                )}
+                {activeModule === 'shopCollection' && <ShopCollectionPage />}
                 {activeModule === 'settings' && <SettingsPage accountId={activeAccountId} />}
                 {activeModule === 'storeManagement' && (
                   <StoreManagementPage accounts={accounts} activeAccountId={activeAccountId}

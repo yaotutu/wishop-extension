@@ -28,9 +28,6 @@ const LOGIN_REQUIRED_NOTIFY_THROTTLE_MS = 10 * 60 * 1000;
 /** 即时探测时，等待 content 回报的超时时间（毫秒）。 */
 const PROBE_WAIT_TIMEOUT_MS = 8000;
 
-/** 即时探测导航的目标页：已买到宝贝页未登录会整页跳转到登录域，是干净的探测页。 */
-const PROBE_URL = 'https://buyertrade.taobao.com/trade/itemlist/list_bought_items.htm';
-
 // 内存态：当前登录态快照。SW 重启后重置为 unknown。
 let currentSnapshot: TaobaoLoginSnapshot = {
   state: 'unknown',
@@ -211,8 +208,9 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
     // 导航探测页。content script 在导航完成后会调用 detectTaobaoLoginState 并通过
     // reportFromContent → applyTaobaoLoginReport 解除上面的等待。
     ensureTaobaoTaskWorkTab()
-      .then(async tab => {
-        if (!tab.id) {
+      .then(tab => {
+        if (pendingProbeResolve !== resolveProbe) return;
+        if (tab.id === undefined) {
           logger.error('无法创建/复用淘宝工作页，探测失败');
           clearTimeout(timer);
           if (pendingProbeResolve === resolveProbe) pendingProbeResolve = null;
@@ -226,19 +224,20 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
           resolve(fallback);
           return;
         }
-        // 导航到探测页。即使是同一个 tab，update url 也会触发重新加载 + content script 回报。
-        await chrome.tabs.update(tab.id, { url: PROBE_URL });
-        logger.info('已导航淘宝工作页进行登录态探测', { tabId: tab.id, probeUrl: PROBE_URL });
+        logger.info('已打开淘宝登录态探测页', { tabId: tab.id });
       })
       .catch(error => {
         logger.error('导航淘宝工作页失败', error);
+        if (pendingProbeResolve !== resolveProbe) return;
         clearTimeout(timer);
         if (pendingProbeResolve === resolveProbe) pendingProbeResolve = null;
         const fallback = buildTaobaoLoginSnapshot({
           state: 'unknown',
           source,
           signals: [],
-          reason: '导航淘宝工作页失败，无法探测登录态',
+          reason: error instanceof Error && error.message
+            ? `淘宝工作页导航失败：${error.message}`
+            : '淘宝工作页导航失败，请重试',
         });
         currentSnapshot = fallback;
         resolve(fallback);
@@ -255,10 +254,7 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
  */
 export async function openTaobaoLoginPage(): Promise<void> {
   try {
-    const tab = await ensureTaobaoTaskWorkTab();
-    if (tab.id) {
-      await chrome.tabs.update(tab.id, { url: PROBE_URL, active: true });
-    }
+    await ensureTaobaoTaskWorkTab();
     // 激活到前台（ensureTaobaoTaskWorkTab 用的是 inactive，这里要用户可见）。
     await activateTaobaoWorkTab();
     logger.info('已打开淘宝登录页供用户登录');
@@ -277,8 +273,7 @@ export async function openTaobaoLoginPage(): Promise<void> {
  * - logged-out → 直接抛错
  * - unknown → 先即时探测一次
  *     · 探测后 logged-out → 抛错
- *     · 探测后仍 unknown（超时/工作页打不开）→ 仍抛错（gate 语义是"必须确认登录才放行"，
- *       无法确认时拦截比盲放行更安全，用户重试即可，操作本身会开工作页触发新回报）
+ *     · 探测后仍 unknown（超时/工作页打不开）→ 报告探测失败
  *     · 探测后 logged-in → 放行
  * - logged-in → 放行
  */
@@ -289,9 +284,9 @@ export async function requireTaobaoLoggedIn(): Promise<TaobaoLoginSnapshot> {
   if (currentSnapshot.state === 'unknown') {
     logger.info('登录态未知，触发即时探测');
     const probed = await probeTaobaoLoginNow('pre-action-probe');
-    if (probed.state !== 'logged-in') {
-      // 未登录或仍无法确认，都拦截。后者 reason 会说明是探测超时/失败。
-      throw new TaobaoLoginRequiredError(probed);
+    if (probed.state === 'logged-out') throw new TaobaoLoginRequiredError(probed);
+    if (probed.state === 'unknown') {
+      throw new Error(probed.reason || '暂时无法确认淘宝登录状态，请检查工作标签页后重试');
     }
     return probed;
   }

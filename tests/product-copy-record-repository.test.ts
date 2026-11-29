@@ -9,6 +9,9 @@ import {
 } from '../src/background/store/product-copy-record-repository.ts';
 import {
   getProductCopyCreatedProduct,
+  listProductCopyCreatedProducts,
+  listCreatedProductsForCopy,
+  saveProductCopyPublication,
   removeProductCopyCreatedProduct,
   saveProductCopyCreatedProduct,
 } from '../src/background/store/product-copy-created-product-repository.ts';
@@ -83,6 +86,20 @@ test('created product records track completed product copies per account and cop
   assert.equal(record?.platform, 'taobao');
   assert.equal(record?.itemId, '1010211244888');
   assert.equal(record?.title, source.title);
+
+  await saveProductCopyCreatedProduct({ ...result, accountId: 'account-2', productId: '222' }, source);
+  const online = { state: 'online', status: 5, editStatus: 4 } as const;
+  await saveProductCopyPublication('account-1', source.id, result.productId, online);
+  await saveProductCopyPublication('account-2', source.id, result.productId, online);
+
+  assert.deepEqual((await listProductCopyCreatedProducts('account-1')).map(item => [item.productId, item.publication]), [
+    [result.productId, online],
+  ]);
+  assert.deepEqual((await listProductCopyCreatedProducts('account-2')).map(item => [item.productId, item.publication]), [
+    ['222', undefined],
+  ]);
+
+  assert.deepEqual((await listCreatedProductsForCopy(source.id)).map(item => item.accountId).sort(), ['account-1', 'account-2']);
 
   await removeProductCopyCreatedProduct('account-1', source.id);
 
