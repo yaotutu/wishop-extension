@@ -1,9 +1,7 @@
 /**
  * 淘宝登录态 IPC handlers：薄层映射，业务逻辑全在 taobao-login-service。
  *
- * 注意：taobao-login 这个能力本身不是 product-copy 业务必须，但它作为 product-copy
- * 链路上的基础设施（product-copy-session-service 内部调用 `requireTaobaoLoggedIn`，
- * content 端用 `reportFromContent` 回报登录态）必须保留。
+ * 探测通过统一工作页队列执行，采集页面自行报告需要用户处理的验证。
  *  - getState：读后台内存态快照（O(1)，无副作用）。
  *  - probeNow：触发一次即时探测（导航工作页 + 等 content 回报）。
  *  - reportFromContent：content script 主动回报登录态。

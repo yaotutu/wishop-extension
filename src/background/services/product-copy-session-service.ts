@@ -10,7 +10,6 @@ import type {
 import {
   recordActivityCompleted,
   recordActivityFailed,
-  recordActivityQueued,
   recordActivityStarted,
   recordActivityWaitingUser,
 } from '../activity-logs/activity-log-service.ts';
@@ -19,16 +18,19 @@ import {
   removeProductCopyRecord,
   saveProductCopyRecord,
 } from '../store/product-copy-record-repository.ts';
-import { activateTaobaoWorkTab, openTaobaoWorkTab, restoreTaobaoTaskWorkTab } from '../taobao-workspace/work-tab-service.ts';
+import { activateTaobaoWorkTab, reserveTaobaoWorkPage, restoreTaobaoTaskWorkTab } from '../taobao-workspace/work-tab-service.ts';
 import { enrichTaobaoProductSnapshotWithItemcat } from './taobao-itemcat-lookup.ts';
-import { requireTaobaoLoggedIn } from '../taobao-login/taobao-login-service.ts';
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const sessions = new Map<string, ProductCopySession>();
 const sessionIdByTabId = new Map<number, string>();
-const queuedSessionIds: string[] = [];
+const pageLeases = new Map<string, ReturnType<typeof reserveTaobaoWorkPage>>();
 let activeSessionId: string | undefined;
-let startingNextSession = false;
+
+function releaseSessionPage(id: string): void {
+  pageLeases.get(id)?.release();
+  pageLeases.delete(id);
+}
 
 // Chrome 会回收空闲 worker。当前会话和最近的终态跨 worker 保留，关闭浏览器后自动清除。
 const SESSION_KEY = 'productCopy.activeSession.v1';
@@ -44,7 +46,10 @@ export function restoreProductCopySession(): Promise<void> {
       restoreTaobaoTaskWorkTab(session.tabId);
       if (!isTerminalSession(session)) sessionIdByTabId.set(session.tabId, session.id);
     }
-    if (!isTerminalSession(session)) activeSessionId = session.id;
+    if (!isTerminalSession(session)) {
+      activeSessionId = session.id;
+      pageLeases.set(session.id, reserveTaobaoWorkPage());
+    }
   })();
   return hydration;
 }
@@ -89,10 +94,9 @@ function pruneExpiredSessions(): void {
     sessions.delete(sessionId);
     if (session.tabId !== undefined) sessionIdByTabId.delete(session.tabId);
     if (activeSessionId === sessionId) activeSessionId = undefined;
+    releaseSessionPage(sessionId);
   }
-  for (let index = queuedSessionIds.length - 1; index >= 0; index -= 1) {
-    if (!sessions.has(queuedSessionIds[index])) queuedSessionIds.splice(index, 1);
-  }
+
 }
 
 function getFreshSession(sessionId: string): ProductCopySession | undefined {
@@ -114,14 +118,6 @@ function notifyBatch(session: ProductCopySession): void {
 
 function isTerminalSession(session: ProductCopySession): boolean {
   return session.status === 'completed' || session.status === 'failed';
-}
-
-export function hasActiveProductCopySession(): boolean {
-  if (!activeSessionId) return false;
-  const active = getFreshSession(activeSessionId);
-  if (active && !isTerminalSession(active)) return true;
-  activeSessionId = undefined;
-  return false;
 }
 
 function productCopyLogBase(session: ProductCopySession) {
@@ -159,48 +155,29 @@ function toProductCopyRecord(snapshot: TaobaoProductSnapshot, existing?: Product
   };
 }
 
-async function startProductCopySession(sessionId: string): Promise<ProductCopySession> {
-  const session = getFreshSession(sessionId);
-  if (!session) throw new Error('商品采集会话已过期，请重新采集');
-  activeSessionId = sessionId;
+async function startProductCopySession(sessionId: string, lease: ReturnType<typeof reserveTaobaoWorkPage>): Promise<void> {
   try {
-    const tab = await openTaobaoWorkTab(session.url);
-    if (!tab.id) throw new Error('无法创建淘宝商品工作页');
-    return bindProductCopySessionToTab(session.id, tab.id);
+    await lease.ready;
+    const session = getFreshSession(sessionId);
+    if (!session) return;
+    activeSessionId = sessionId;
+    const tab = await lease.open(session.url);
+    if (tab.id === undefined) throw new Error('无法打开淘宝商品工作页');
+    await bindProductCopySessionToTab(session.id, tab.id);
   } catch (error) {
-    activeSessionId = undefined;
-    const message = error instanceof Error ? error.message : '打开淘宝商品工作页失败';
-    await failProductCopySession(sessionId, message);
-    throw error;
-  }
-}
-
-async function startNextQueuedSession(): Promise<void> {
-  if (startingNextSession || hasActiveProductCopySession()) return;
-  startingNextSession = true;
-  try {
-    while (!hasActiveProductCopySession() && queuedSessionIds.length > 0) {
-      const sessionId = queuedSessionIds.shift();
-      if (!sessionId) continue;
-      const session = getFreshSession(sessionId);
-      if (!session || isTerminalSession(session)) continue;
-      try {
-        await startProductCopySession(sessionId);
-      } catch {
-        // 单个采集任务失败后继续处理队列，失败事件由 fail 方法负责通知 UI。
-      }
+    try {
+      await failProductCopySession(sessionId, error instanceof Error ? error.message : '打开淘宝商品工作页失败');
+    } finally {
+      releaseSessionPage(sessionId);
     }
-  } finally {
-    startingNextSession = false;
   }
 }
 
 export async function openProductCopySession(
   input: CreateProductCopySessionInput,
 ): Promise<ProductCopySession> {
-  // 前置登录态 gate：未登录直接拒绝，不查复用、不建会话、不入队。
+  // Login and verification are observed on the actual product page, without an extra navigation.
   await restoreProductCopySession();
-  await requireTaobaoLoggedIn();
   const url = normalizeTaobaoProductUrl(input.url);
   pruneExpiredSessions();
   const existing = Array.from(sessions.values()).find(session => !isTerminalSession(session) && session.url === url);
@@ -210,7 +187,7 @@ export async function openProductCopySession(
   const session: ProductCopySession = {
     id: uuidv4(),
     url,
-    status: 'created',
+    status: 'queued',
     createdAt: timestamp,
     updatedAt: timestamp,
     expiresAt: timestamp + SESSION_TTL_MS,
@@ -222,18 +199,10 @@ export async function openProductCopySession(
     detail: `商品链接：${url}`,
   });
 
-  if (hasActiveProductCopySession()) {
-    const queued: ProductCopySession = { ...session, status: 'queued', updatedAt: now() };
-    sessions.set(session.id, queued);
-    queuedSessionIds.push(session.id);
-    void recordActivityQueued({
-      ...productCopyLogBase(queued),
-      title: '淘宝商品采集已排队',
-      detail: '淘宝工作页正在处理其他任务，当前商品会自动排队采集。',
-    });
-    return queued;
-  }
-  return startProductCopySession(session.id);
+  const lease = reserveTaobaoWorkPage();
+  pageLeases.set(session.id, lease);
+  void startProductCopySession(session.id, lease).catch(error => console.error('商品采集任务失败', error));
+  return session;
 }
 
 export async function bindProductCopySessionToTab(
@@ -254,7 +223,8 @@ export async function getProductCopySessionByTab(tabId: number): Promise<Product
   await restoreProductCopySession();
   const sessionId = sessionIdByTabId.get(tabId);
   if (!sessionId) return null;
-  return getFreshSession(sessionId) || null;
+  const session = getFreshSession(sessionId);
+  return session && !isTerminalSession(session) ? session : null;
 }
 
 export async function updateProductCopySessionStatus(
@@ -265,6 +235,7 @@ export async function updateProductCopySessionStatus(
   await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
+  if (isTerminalSession(session) || activeSessionId !== sessionId) throw new Error('商品采集任务已结束');
   const next = { ...session, status, lastError, updatedAt: now() };
   sessions.set(sessionId, next);
   await persistSession(next);
@@ -328,6 +299,7 @@ export async function completeProductCopySession(
   await restoreProductCopySession();
   const session = getFreshSession(sessionId);
   if (!session) throw new Error('商品采集会话已过期，请重新采集');
+  if (isTerminalSession(session) || activeSessionId !== sessionId) throw new Error('商品采集任务已结束');
   const enrichedSnapshot = await enrichTaobaoProductSnapshotWithItemcat(snapshot);
   const listing = await saveProductCopyRecord(toProductCopyRecord(enrichedSnapshot));
   const next = {
@@ -347,7 +319,7 @@ export async function completeProductCopySession(
   });
   emitProductCopyEvent('productCopy:completed', listing);
   notifyBatch(next);
-  void startNextQueuedSession().catch(() => {});
+  releaseSessionPage(sessionId);
   return listing;
 }
 
@@ -367,7 +339,7 @@ export async function failProductCopySession(
     url: session.url,
     error,
   });
-  void startNextQueuedSession().catch(() => {});
+  releaseSessionPage(sessionId);
   return session;
 }
 
@@ -399,7 +371,7 @@ export function installProductCopyTabCleanup(): void {
       url: session.url,
       error: next.lastError,
     });
-    void startNextQueuedSession().catch(() => {});
+    releaseSessionPage(sessionId);
   });
 }
 

@@ -928,7 +928,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigate
       setDraftGenerationStatus(null);
       setDraftCreationStatus(null);
       setIsAdvancedSettingsModalOpen(false);
-      message.success('已打开淘宝工作页采集商品');
+      message.success('商品采集任务已加入工作页队列');
     },
     onError: error => {
       const detail = error instanceof Error ? error.message : '商品采集启动失败';

@@ -83,10 +83,8 @@ export const extensionApi = {
     getQrcode: (accountId: string, productId: string): Promise<ProductQrcodeResult> => invoke('products:getQrcode', accountId, productId),
   },
   shopCollection: {
-    // Chrome serializes undefined array entries as null. Omit the ID for a new task.
-    collect: (url: string, resumeTabId?: number) => resumeTabId === undefined
-      ? invoke('shopCollection:collect', url)
-      : invoke('shopCollection:collect', url, resumeTabId),
+    collect: (command: { url: string } | { taskId: string }) => invoke('shopCollection:collect', command),
+    finish: (taskId: string) => invoke('shopCollection:finish', taskId),
   },
   productCopy: {
     getBatch: () => invoke('productCopy:getBatch'),

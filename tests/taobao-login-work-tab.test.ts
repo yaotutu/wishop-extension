@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { requireTaobaoLoggedIn } from '../src/background/taobao-login/taobao-login-service.ts';
-import { openTaobaoWorkTab, restoreTaobaoTaskWorkTab } from '../src/background/taobao-workspace/work-tab-service.ts';
+import { reserveTaobaoWorkPage, runTaobaoWorkTask, restoreTaobaoTaskWorkTab } from '../src/background/taobao-workspace/work-tab-service.ts';
+
+const openTaobaoWorkTab = (url: string) => runTaobaoWorkTask(lease => lease.open(url));
 
 test('login probe navigates once and reports a browser error separately from logged-out', async t => {
   let updates = 0;
@@ -12,7 +14,7 @@ test('login probe navigates once and reports a browser error separately from log
     if (restore) Object.defineProperty(globalThis, 'chrome', restore);
     else Reflect.deleteProperty(globalThis, 'chrome');
   });
-  Object.defineProperty(globalThis, 'chrome', { configurable: true, value: { tabs: {
+  Object.defineProperty(globalThis, 'chrome', { configurable: true, value: { storage: { session: { get: async () => ({}) } }, tabs: {
     query: async () => existing ? [{ id: 7 }] : [],
     update: async () => {
       updates++;
@@ -45,6 +47,25 @@ test('login probe navigates once and reports a browser error separately from log
     openTaobaoWorkTab('https://item.taobao.com/item.htm?id=11'),
     openTaobaoWorkTab('https://item.taobao.com/item.htm?id=12'),
   ]);
+  // A completed navigation does not release ownership while its executor is running.
+  const first = reserveTaobaoWorkPage();
+  const navigations: string[] = [];
+  chrome.tabs.update = async (id, options) => {
+    navigations.push(options.url ?? '');
+    return { id, groupId: 15 };
+  };
+  await first.open('https://item.taobao.com/item.htm?id=20');
+  const shop = runTaobaoWorkTask(async lease => {
+    await lease.open('https://shop123.taobao.com/');
+    throw new Error('test executor failure');
+  });
+  const last = openTaobaoWorkTab('https://item.taobao.com/item.htm?id=21');
+  await Promise.resolve();
+  assert.deepEqual(navigations, ['https://item.taobao.com/item.htm?id=20']);
+  first.release();
+  await assert.rejects(shop, /test executor failure/u);
+  assert.equal((await last).id, 8);
+  assert.deepEqual(navigations, ['https://item.taobao.com/item.htm?id=20', 'https://shop123.taobao.com/', 'https://item.taobao.com/item.htm?id=21']);
   assert.deepEqual(tabs.map(tab => tab.id), [8, 8]);
   assert.equal(creates, 1);
 });

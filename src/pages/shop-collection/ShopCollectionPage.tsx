@@ -14,32 +14,38 @@ const statusText = {
 /** Link-only collection; the user decides whether to copy the result to the detail queue. */
 export default function ShopCollectionPage() {
   type Result = Awaited<ReturnType<typeof extensionApi.shopCollection.collect>>;
-  const [result, setResult] = useState<(Result & { url: string })>();
+  const [result, setResult] = useState<Result>();
   const collect = useMutation({
-    mutationFn: ({ url, tabId }: { url: string; tabId?: number }) => extensionApi.shopCollection.collect(url, tabId),
+    mutationFn: extensionApi.shopCollection.collect,
     onSuccess: (data, request) => setResult(previous => ({
       ...data,
-      url: request.url,
-      links: request.tabId === previous?.tabId && previous
+      links: 'taskId' in request && request.taskId === previous?.taskId && previous
         ? [...new Set([...previous.links, ...data.links])]
         : data.links,
     })),
   });
+  const finish = useMutation({
+    mutationFn: extensionApi.shopCollection.finish,
+    onSuccess: () => setFinished(true),
+  });
+  const [finished, setFinished] = useState(false);
+  const waiting = Boolean(result && result.reason !== 'complete' && !finished);
   const text = result?.links.join('\n') ?? '';
   return <Card title="提取店铺商品链接">
     <Space orientation="vertical" style={{ width: '100%' }}>
       <Typography.Text type="secondary">打开你提交的店铺页面。此处只提取链接，不采集详情或上架。</Typography.Text>
-      <Form layout="vertical" onFinish={({ url }: { url: string }) => collect.mutate({ url: url.trim() })}>
+      <Form layout="vertical" onFinish={({ url }: { url: string }) => { if (!waiting) { setFinished(false); collect.mutate({ url: url.trim() }); } }}>
         <Form.Item name="url" label="店铺地址" rules={[{ required: true, whitespace: true }]}><Input placeholder="https://shop123456.taobao.com/" /></Form.Item>
-        <Button type="primary" htmlType="submit" loading={collect.isPending}>提取商品链接</Button>
+        <Button type="primary" htmlType="submit" disabled={waiting} loading={collect.isPending}>提取商品链接</Button>
       </Form>
-      {collect.isPending && <Alert type="info" title="正在读取店铺货架并等待后续商品加载" />}
+      {collect.isPending && <Alert type="info" title="已提交，等待工作页空闲或商品加载" />}
       {collect.error && <Alert type="error" title={collect.error.message} />}
       {result && <>
         <Alert type={result.reason === 'complete' ? 'success' : 'warning'} title={`${statusText[result.reason]}（${result.links.length} 条）`} />
-        {result.reason !== 'complete' && <>
-          <Typography.Text>可在刚打开的店铺页手动向下滚动，等商品加载后回到这里继续提取。</Typography.Text>
-          <Button loading={collect.isPending} onClick={() => collect.mutate({ url: result.url, tabId: result.tabId })}>继续读取原页面</Button>
+        {waiting && <>
+          <Typography.Text>请在店小七工作页处理验证或手动滚动，再继续读取。等待最多 5 分钟，期间其他任务不会切走页面。</Typography.Text>
+          <Button loading={collect.isPending} onClick={() => collect.mutate({ taskId: result.taskId })}>继续读取原页面</Button>
+          <Button disabled={collect.isPending} loading={finish.isPending} onClick={() => finish.mutate(result.taskId)}>结束本次采集</Button>
         </>}
         <Input.TextArea rows={12} readOnly value={text} />
         <Button disabled={!text} onClick={() => void navigator.clipboard.writeText(text).then(() => message.success('已复制链接'), () => message.error('复制失败，请手动复制'))}>复制链接</Button>

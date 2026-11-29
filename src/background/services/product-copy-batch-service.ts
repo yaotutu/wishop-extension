@@ -1,7 +1,6 @@
 import type { ProductCopyBatch, ProductCopyBatchCommand, ProductCopySession } from '../../shared/types.ts';
 import {
   getProductCopySession,
-  hasActiveProductCopySession,
   normalizeTaobaoProductUrl,
   observeProductCopyBatchSessions,
   openProductCopySession,
@@ -68,7 +67,7 @@ function tick(): Promise<void> {
         batch.running = false;
         batch.pauseReason = '上次采集会话已中断，继续后将重试当前商品';
       }
-    } else if (Date.now() >= batch.nextAt && !hasActiveProductCopySession()) {
+    } else if (Date.now() >= batch.nextAt) {
       const item = batch.items.find(row => row.status === 'pending');
       if (!item) batch.running = false;
       else {

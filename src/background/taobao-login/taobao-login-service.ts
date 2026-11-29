@@ -1,8 +1,8 @@
 import type { TaobaoLoginSnapshot, TaobaoLoginSource, TaobaoLoginState } from '../../shared/types';
 import { recordActivityWaitingUser } from '../activity-logs/activity-log-service.ts';
 import { createDiagnosticLogger } from '../logging/diagnostic-logger.ts';
-import { activateTaobaoWorkTab, ensureTaobaoTaskWorkTab } from '../taobao-workspace/work-tab-service.ts';
-import { hasActiveProductCopySession } from '../services/product-copy-session-service.ts';
+import { hasTaobaoWorkTasks, runTaobaoWorkTask } from '../taobao-workspace/work-tab-service.ts';
+import { restoreProductCopySession } from '../services/product-copy-session-service.ts';
 
 /**
  * 淘宝登录态服务：后台内存态登录态的唯一事实来源。
@@ -147,7 +147,7 @@ export function buildTaobaoLoginSnapshot(params: {
  * 心跳探测前应让位，等任务跑完再探测。
  */
 function hasActiveTaobaoReadSession(): boolean {
-  return hasActiveProductCopySession();
+  return hasTaobaoWorkTasks();
 }
 
 /**
@@ -161,7 +161,8 @@ function hasActiveTaobaoReadSession(): boolean {
  * 心跳让位：source 为 'heartbeat' 且有活跃读取任务时，跳过本轮探测，避免打断任务。
  */
 export async function probeTaobaoLoginNow(source: TaobaoLoginSource = 'pre-action-probe'): Promise<TaobaoLoginSnapshot> {
-  // 心跳让位：后台读取任务正在用 background-task 工作页时，导航会打断它。
+  await restoreProductCopySession();
+  // 心跳让位：不在用户任务之后堆积无意义的探测。
   if (source === 'heartbeat' && hasActiveTaobaoReadSession()) {
     logger.info('心跳探测让位：有淘宝读取任务正在进行，跳过本轮探测');
     return buildTaobaoLoginSnapshot({
@@ -180,7 +181,7 @@ export async function probeTaobaoLoginNow(source: TaobaoLoginSource = 'pre-actio
     return inFlightProbe;
   }
 
-  inFlightProbe = runProbe(source).finally(() => {
+  inFlightProbe = runTaobaoWorkTask(lease => runProbe(source, () => lease.open())).finally(() => {
     inFlightProbe = null;
   });
   return inFlightProbe;
@@ -190,8 +191,9 @@ export async function probeTaobaoLoginNow(source: TaobaoLoginSource = 'pre-actio
  * 实际执行一次探测：导航工作页 → 等 content 回报（或超时）。
  * 仅由 probeTaobaoLoginNow 调用，外部统一走去重入口。
  */
-function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
-  return new Promise<TaobaoLoginSnapshot>(resolve => {
+function runProbe(source: TaobaoLoginSource, open: () => Promise<chrome.tabs.Tab>): Promise<TaobaoLoginSnapshot> {
+  let navigation!: Promise<void>;
+  const report = new Promise<TaobaoLoginSnapshot>(resolve => {
     const timer = setTimeout(() => {
       // 超时：清理 resolver，保持上次状态，返回当前快照。
       if (pendingProbeResolve === resolveProbe) pendingProbeResolve = null;
@@ -207,7 +209,7 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
 
     // 导航探测页。content script 在导航完成后会调用 detectTaobaoLoginState 并通过
     // reportFromContent → applyTaobaoLoginReport 解除上面的等待。
-    ensureTaobaoTaskWorkTab()
+    navigation = open()
       .then(tab => {
         if (pendingProbeResolve !== resolveProbe) return;
         if (tab.id === undefined) {
@@ -243,6 +245,8 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
         resolve(fallback);
       });
   });
+  // Even if a report arrives early, keep the lease until navigation settles.
+  return Promise.all([report, navigation]).then(([snapshot]) => snapshot);
 }
 
 /**
@@ -254,9 +258,9 @@ function runProbe(source: TaobaoLoginSource): Promise<TaobaoLoginSnapshot> {
  */
 export async function openTaobaoLoginPage(): Promise<void> {
   try {
-    await ensureTaobaoTaskWorkTab();
-    // 激活到前台（ensureTaobaoTaskWorkTab 用的是 inactive，这里要用户可见）。
-    await activateTaobaoWorkTab();
+    await restoreProductCopySession();
+    if (hasTaobaoWorkTasks()) throw new Error('请在当前店小七工作页处理登录或等待采集结束');
+    await runTaobaoWorkTask(lease => runProbe('pre-action-probe', () => lease.open(undefined, true)));
     logger.info('已打开淘宝登录页供用户登录');
   } catch (error) {
     logger.error('打开淘宝登录页失败', error);

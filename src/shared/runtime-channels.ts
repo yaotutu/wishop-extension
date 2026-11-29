@@ -62,7 +62,8 @@ export interface RuntimeChannels {
   'productCopy:publication': { args: [accountId: string, copyId: string, productId: string, action: ProductCopyPublicationAction]; result: ProductCopyPublication };
   'productCopy:getBatch': { args: []; result: import('./types.ts').ProductCopyBatch };
   'productCopy:updateBatch': { args: [command: import('./types.ts').ProductCopyBatchCommand]; result: import('./types.ts').ProductCopyBatch };
-  'shopCollection:collect': { args: [url: string, resumeTabId?: number]; result: { tabId: number; links: string[]; reason: 'complete' | 'verification' | 'no_items' | 'unconfirmed' | 'loading_stalled' } };
+  'shopCollection:finish': { args: [taskId: string]; result: void };
+  'shopCollection:collect': { args: [command: { url: string } | { taskId: string }]; result: { taskId: string; links: string[]; reason: 'complete' | 'verification' | 'no_items' | 'unconfirmed' | 'loading_stalled' } };
   'productCopy:list': { args: []; result: ProductCopyRecord[] };
   'productCopy:remove': { args: [copyId: string]; result: void };
   'productCopy:getDraftParameterOptions': { args: [accountId: string]; result: ProductCopyDraftParameterOptions };

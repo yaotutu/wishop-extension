@@ -1,4 +1,4 @@
-import { collectShopLinks } from '../services/shop-collection-service.ts';
+import { collectShopLinks, finishShopCollection } from '../services/shop-collection-service.ts';
 import { readProductCopyBatch, updateProductCopyBatch } from '../services/product-copy-batch-service.ts';
 import { getProductCopyCategoryReuse } from '../services/product-copy-reuse-service.ts';
 import type {
@@ -45,14 +45,15 @@ export function createProductCopyRuntimeHandlers(
   getCurrentTabSession: GetCurrentTabSession,
 ): RuntimeHandlerMap {
   return {
-    async 'shopCollection:collect'([url, resumeTabId]) {
-      if (typeof url !== 'string') throw new Error('请输入店铺地址');
-      // An already-open dashboard may still send null from the previous build.
-      if (resumeTabId == null) return collectShopLinks(url);
-      if (typeof resumeTabId !== 'number' || !Number.isSafeInteger(resumeTabId) || resumeTabId < 0) {
-        throw new Error('无效的店铺标签页');
+    async 'shopCollection:collect'([command]) {
+      if (command && typeof command === 'object') {
+        if ('taskId' in command && typeof command.taskId === 'string') return collectShopLinks({ taskId: command.taskId });
+        if ('url' in command && typeof command.url === 'string') return collectShopLinks({ url: command.url });
       }
-      return collectShopLinks(url, resumeTabId);
+      throw new Error('请输入店铺地址');
+    },
+    async 'shopCollection:finish'([taskId]) {
+      if (typeof taskId === 'string') finishShopCollection(taskId);
     },
     async 'productCopy:getBatch'() { return readProductCopyBatch(); },
     async 'productCopy:updateBatch'([command]) {

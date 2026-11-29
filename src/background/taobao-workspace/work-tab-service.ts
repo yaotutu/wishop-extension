@@ -81,17 +81,45 @@ export async function ensureTaobaoShippingWorkTab(): Promise<chrome.tabs.Tab> {
   return openWorkspaceTab('shipping', TAOBAO_SHIPPING_HOME_URL, false);
 }
 
-// 串行处理探测和采集的打开请求，避免二者同时发现工作页不存在并各建一组。
-let pendingTaskOpen = Promise.resolve();
+/** One FIFO lease covers navigation and execution, not just the navigation call. */
+let taskTail = Promise.resolve();
+let pendingTasks = 0;
 
-export function ensureTaobaoTaskWorkTab(): Promise<chrome.tabs.Tab> {
-  return openTaobaoWorkTab(TAOBAO_TASK_HOME_URL);
+export function hasTaobaoWorkTasks(): boolean {
+  return pendingTasks > 0;
 }
 
-export function openTaobaoWorkTab(url: string): Promise<chrome.tabs.Tab> {
-  const result = pendingTaskOpen.then(() => openWorkspaceTab('background-task', url, false));
-  pendingTaskOpen = result.then(() => {}, () => {});
-  return result;
+export function reserveTaobaoWorkPage() {
+  pendingTasks++;
+  const ready = taskTail;
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  taskTail = ready.then(() => finished);
+  let released = false;
+  return {
+    ready,
+    async open(url = TAOBAO_TASK_HOME_URL, active = false) {
+      await ready;
+      if (released) throw new Error('工作页任务已结束');
+      return openWorkspaceTab('background-task', url, active);
+    },
+    release() {
+      if (released) return;
+      released = true;
+      pendingTasks--;
+      finish();
+    },
+  };
+}
+
+export async function runTaobaoWorkTask<T>(execute: (lease: ReturnType<typeof reserveTaobaoWorkPage>) => Promise<T>): Promise<T> {
+  const lease = reserveTaobaoWorkPage();
+  try {
+    await lease.ready;
+    return await execute(lease);
+  } finally {
+    lease.release();
+  }
 }
 
 export async function activateTaobaoWorkTab(): Promise<void> {

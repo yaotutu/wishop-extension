@@ -80,6 +80,7 @@ Chrome Manifest V3 插件，帮助商户管理微信小店铺，提供订单管�
 - 微信小店接口调用、access token 生命周期、`client.ts` 边界 → `docs/ai_guides/wxshop-token.md`
 - 上货草稿箱 vs 商品提审边界、`listing=0` 门禁、`categoryprecheck` 归属 → `docs/ai_guides/listing-vs-audit.md`
 - 定时任务、`ScheduledJob`、调度中心、executor 注册 → `docs/ai_guides/scheduler.md`
+- 共享淘宝工作页、导航所有权与任务队列 → `docs/ai_guides/taobao-work-page.md`
 - 淘宝/天猫页面读取、`src/content/taobao/` 分层、选择器保守原则、工作标签页、安全验证 → `docs/ai_guides/taobao-reading.md`
 - 发货助手会话流程、`ShippingSession`、content 工具栏 → `docs/ai_guides/shipping.md`
 - 扩展后台诊断与日志安全 → `docs/ai_guides/logging.md`

@@ -60,3 +60,15 @@ test('product detail collection adapter is decomposed behind a small public API'
   assert.match(adapter, /function readSkuMatrix/);
   assert.match(adapter, /export function readSkuMatrixFromText/);
 });
+
+test('Taobao task services cannot navigate tabs outside the shared work-page queue', () => {
+  for (const file of [
+    'src/background/services/product-copy-session-service.ts',
+    'src/background/services/product-copy-batch-service.ts',
+    'src/background/services/shop-collection-service.ts',
+    'src/background/taobao-login/taobao-login-service.ts',
+  ]) {
+    assert.doesNotMatch(source(file), /chrome\.tabs\.(?:create|update)\s*\(/u,
+      `shared-taobao-work-page: ${file} must delegate navigation to work-tab-service.ts`);
+  }
+});

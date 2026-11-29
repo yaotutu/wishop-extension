@@ -33,6 +33,7 @@ const FEATURE_CHANNELS = {
   'productCopy:publication': null,
   'productCopy:getBatch': null,
   'productCopy:updateBatch': null,
+  'shopCollection:finish': null,
   'shopCollection:collect': null,
   'productCopy:list': null,
   'productCopy:remove': null,
