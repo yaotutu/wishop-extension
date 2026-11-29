@@ -1,3 +1,5 @@
+import { attributeFingerprint, categoryFingerprint, rememberCreatedDraft } from './product-copy-reuse-service.ts';
+import { readProductResult } from '../store/product-copy-reuse-repository.ts';
 import type {
   ProductCopyRecord,
   CreatePreparedWxDraftBoxProductInput,
@@ -319,6 +321,7 @@ async function resolveWxDraftProductAttributes(
 ): Promise<{
   attrs: CreateWxDraftBoxProductPrepareInput['attrs'];
   warnings: string[];
+  attributeFingerprint: string;
 }> {
   const catId = leafCategoryId(input.catIds);
   if (!catId) throw new Error('缺少微信小店叶子类目 ID，无法读取类目发品规则');
@@ -327,12 +330,20 @@ async function resolveWxDraftProductAttributes(
   const loadCategoryRule = dependencies.getCategoryProductRule || defaultGetCategoryProductRule;
   const categoryRule = await loadCategoryRule(catId);
   if (!categoryRule) {
-    throw new Error(`微信小店类目 ${catId} 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」`);
+    throw new Error(`微信小店类目 ${catId} 的发品规则未缓存，请先在设置页点击「下载类目发品规则」`);
   }
   logger.info('开始按本地微信类目规则处理商品参数', {
     catId,
     requiredAttrCount: categoryRule.productAttrs.filter(rule => rule.required).length,
   });
+  const signature = await attributeFingerprint(listing, categoryRule);
+  const cached = typeof chrome !== 'undefined' && chrome.storage?.local
+    ? await readProductResult(input.copyId).catch(() => undefined)
+    : undefined;
+  if (!input.attrs?.length && cached?.attributeFingerprint === signature &&
+      cached.catIds.join('/') === input.catIds.join('/')) {
+    return { attrs: cached.attrs, warnings: ['必填属性沿用上次创建草稿时确认的结果。'], attributeFingerprint: signature };
+  }
   const result = await generateRuleDrivenWxProductAttributes({
     copyId: input.copyId,
     listing,
@@ -353,6 +364,7 @@ async function resolveWxDraftProductAttributes(
   result.warnings.forEach(warning => logger.warn('微信小店商品参数已由 AI 按类目规则补齐', { warning }));
   return {
     attrs: result.attrs,
+    attributeFingerprint: signature,
     warnings: result.warnings,
   };
 }
@@ -423,6 +435,10 @@ export async function prepareWxDraftBoxProductFromCopyRecord(
     }) as WxProductDraftBoxPreparedRequest;
     const prepared = summarizePreparedRequest(input, uploadedImages.size, addProductRequest, attrResult.warnings);
 
+    prepared.reuseSnapshot = {
+      categoryFingerprint: await categoryFingerprint(listing),
+      attributeFingerprint: attrResult.attributeFingerprint,
+    };
     await recordCompleted({
       ...activityBase,
       title: '微信小店草稿数据生成完成',
@@ -515,6 +531,9 @@ export async function createPreparedWxDraftBoxProduct(
       skuReconciliation,
     };
 
+    await rememberCreatedDraft(input).catch(error => {
+      logger.warn('类目和属性复用记录写入失败', { copyId: input.copyId, error: errorMessage(error, '本地保存失败') });
+    });
     const reconciliationDetail = describeReconciliationStatus(skuReconciliation);
     await recordCompleted({
       ...activityBase,
@@ -570,6 +589,7 @@ export async function createWxDraftBoxProductFromCopyRecord(
     request: prepared.request,
     uploadedImageCount: prepared.uploadedImageCount,
     autoSourceBinding: input.autoSourceBinding,
+    reuseSnapshot: prepared.reuseSnapshot,
   }, dependencies);
 }
 

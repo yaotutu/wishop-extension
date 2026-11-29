@@ -6,10 +6,6 @@ import type {
   ActivityLogLevel,
   ActivityLogSummary,
 } from '../../shared/activity-log';
-import { enqueueCloudActivityLog } from './sinks/cloud-log-sink.ts';
-import { writeLocalActivityLog } from './sinks/local-log-sink.ts';
-import { emitActivityLogAdded } from './sinks/runtime-event-sink.ts';
-import { writeNotificationFromActivityLog } from './sinks/notification-sink.ts';
 import { writeActivityConsoleLog } from '../logging/console-log-sink.ts';
 
 type ActivityRecordInput = Omit<ActivityLogInput, 'event' | 'level'> & { level?: ActivityLogLevel };
@@ -52,13 +48,8 @@ export async function recordActivity(input: ActivityLogInput): Promise<ActivityL
     detail,
   };
 
-  await Promise.allSettled([
-    writeActivityConsoleLog(entry),
-    writeLocalActivityLog(entry),
-    emitActivityLogAdded(entry),
-    writeNotificationFromActivityLog(entry),
-    enqueueCloudActivityLog(entry),
-  ]);
+  // 保留当前开发诊断，不再写入历史记录、生成通知或广播日志。
+  await Promise.allSettled([writeActivityConsoleLog(entry)]);
 
   return entry;
 }

@@ -180,6 +180,16 @@ export interface ProductAuditTaskResult {
   pendingCount?: number;
 }
 
+/** 当前商品的发布状态由微信实时返回，不由本地进度推测。 */
+export interface ProductCopyPublication {
+  state: 'draft' | 'reviewing' | 'rejected' | 'approved' | 'online' | 'unknown';
+  status: number | null;
+  editStatus: number | null;
+  auditRemark?: string;
+}
+
+export type ProductCopyPublicationAction = 'check' | 'submit';
+
 export interface DraftProduct {
   productId: string;
   title: string;
@@ -528,6 +538,8 @@ export interface ProductCopyRecord extends TaobaoProductSnapshot {
 }
 
 export interface ProductCopyCreatedProductRecord {
+  /** 旧记录没有核对证据，只能查询发布状态，不能直接提审。 */
+  skuVerified?: boolean;
   id: string;
   accountId: string;
   copyId: string;
@@ -738,6 +750,16 @@ export interface WxProductDraftPreparedRequest {
 
 export type WxProductDraftBoxPreparedRequest = WxProductDraftPreparedRequest & { listing: 0 };
 
+export interface ProductCopyCategoryReuse {
+  productCatIds?: string[];
+  mappedCatIds?: string[];
+}
+
+export interface ProductCopyReuseSnapshot {
+  categoryFingerprint: string;
+  attributeFingerprint: string;
+}
+
 export interface CreateWxDraftBoxProductInput {
   accountId: string;
   copyId: string;
@@ -769,6 +791,7 @@ export interface WxDraftBoxProductPrepareResult {
   request: WxProductDraftBoxPreparedRequest;
   uploadedImageCount: number;
   preparedAt: number;
+  reuseSnapshot?: ProductCopyReuseSnapshot;
   warnings: string[];
   summary: WxProductDraftPrepareResultSummary & {
     listing: false;
@@ -781,6 +804,8 @@ export interface CreatePreparedWxDraftBoxProductInput {
   request: WxProductDraftBoxPreparedRequest;
   uploadedImageCount: number;
   autoSourceBinding?: boolean;
+  reuseSnapshot?: ProductCopyReuseSnapshot;
+  updateCategoryMapping?: boolean;
 }
 
 /**

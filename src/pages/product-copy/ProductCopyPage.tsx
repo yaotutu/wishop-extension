@@ -20,9 +20,10 @@ import {
   Table,
   Tabs,
   Tag,
+  Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
-import AiServiceSettingsButton from './AiServiceSettingsButton';
+import ManualPublication from './ManualPublication';
 import { queryKeys } from '../../query/query-keys';
 import { extensionApi } from '../../shared/extension-api';
 import {
@@ -37,7 +38,6 @@ import type {
   ProductCopyRecord,
   DeleteCreatedWxDraftBoxProductResult,
   ProductCopySession,
-  WxCategoryProductRuleCacheStatus,
   WxDraftBoxProductPrepareResult,
   WxProductDraftCreationResult,
   WxProductDraftSkuReconciliationMismatch,
@@ -48,7 +48,6 @@ type ProductCopyWizardStep = 'input' | 'collectionPreview' | 'parameterSettings'
 
 interface ProductCopyPageProps {
   accountId: string;
-  accountName?: string;
   onNavigateToStoreManagement?: () => void;
 }
 
@@ -58,6 +57,7 @@ const DRAFT_BOX_LISTING_VALUE = 0;
 
 interface ProductCopyParameterFormValues {
   autoCategoryMatch: boolean;
+  updateCategoryMapping?: boolean;
   categoryKey?: string;
   duplicateFilter: boolean;
   productStatus: 'draftBox';
@@ -117,46 +117,12 @@ function describeReconciliationMismatch(mismatch: WxProductDraftSkuReconciliatio
   return `SKU「${mismatch.skuLabel}」${mismatch.reason}${priceText}`;
 }
 
-/** 页头的类目发品规则缓存状态一句话：未加载 / 下载进度 / 缓存覆盖与失败数。 */
-function describeRuleCacheStatus(status?: WxCategoryProductRuleCacheStatus): string {
-  if (!status || status.total === 0) return '类目规则：未加载';
-  if (status.syncing) {
-    const current = status.currentPath ? `（${status.currentPath}）` : '';
-    return `类目规则下载中 ${status.processed}/${status.total}${current}`;
-  }
-  if (status.failed > 0) return `类目规则：已缓存 ${status.cached}/${status.total}，失败 ${status.failed}`;
-  return `类目规则：已缓存 ${status.cached}/${status.total}`;
-}
-
 const wizardStepIndex: Record<ProductCopyWizardStep, number> = {
   input: 0,
   collectionPreview: 1,
   parameterSettings: 2,
   draftPreview: 3,
   completed: 4,
-};
-
-const pageStyle: React.CSSProperties = {
-  height: '100%',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
-  minHeight: 0,
-};
-
-/** 页头横排：左侧标题与账号，右侧类目规则缓存状态与下载入口。 */
-const headerRowStyle: React.CSSProperties = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  gap: 12,
-  flexWrap: 'wrap',
-};
-
-const scrollBodyStyle: React.CSSProperties = {
-  flex: 1,
-  minHeight: 0,
-  overflow: 'auto',
 };
 
 const imageGridStyle: React.CSSProperties = {
@@ -263,7 +229,8 @@ function optionalInteger(value?: number): number | undefined {
 
 function defaultParameterValues(settings?: ProductCopyDefaultSettings | null): ProductCopyParameterFormValues {
   return {
-    autoCategoryMatch: true,
+    autoCategoryMatch: false,
+    updateCategoryMapping: false,
     duplicateFilter: true,
     productStatus: 'draftBox',
     brandId: settings?.brandId || DEFAULT_BRAND_ID,
@@ -457,7 +424,7 @@ function buildParameterSummaryItems(
   const manualCategory = values.categoryKey ? categoryByKey.get(values.categoryKey) : undefined;
   const categoryText = values.autoCategoryMatch === false
     ? manualCategory?.path || '手动选择类目'
-    : 'AI 自动识别';
+    : 'AI 辅助匹配';
 
   return [
     {
@@ -759,7 +726,7 @@ function renderCategorySuggestion(suggestion: WxProductDraftSuggestionResult | n
   );
 }
 
-const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountName, onNavigateToStoreManagement }) => {
+const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, onNavigateToStoreManagement }) => {
   const [form] = Form.useForm<{ url: string }>();
   const [parameterForm] = Form.useForm<ProductCopyParameterFormValues>();
   const queryClient = useQueryClient();
@@ -779,7 +746,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
   const [, refreshParameterSummary] = useState(0);
 
   const activeCollectionUrl = activeSession?.url || '';
-  const autoCategoryMatch = Form.useWatch('autoCategoryMatch', parameterForm) ?? true;
+  const autoCategoryMatch = Form.useWatch('autoCategoryMatch', parameterForm) ?? false;
   const duplicateFilterEnabled = Form.useWatch('duplicateFilter', parameterForm) ?? true;
   const selectedExpressTemplateId = Form.useWatch('expressTemplateId', parameterForm);
 
@@ -804,39 +771,19 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     enabled: Boolean(accountId),
     staleTime: 5 * 60 * 1000,
   });
-  // 类目发品规则缓存状态：草稿数据生成只读本地缓存（刻意不在发品时临时扫微信接口），
-  // 所以这里提供手动下载入口；同步在后台进行，进行中按 1.5 秒轮询进度。
-  const ruleCacheStatusQuery = useQuery({
-    queryKey: queryKeys.wxCategoryData.productRuleCacheStatus,
-    queryFn: () => extensionApi.wxCategoryData.getProductRuleCacheStatus(),
-    enabled: Boolean(accountId),
+  const categoryReuseQuery = useQuery({
+    queryKey: ['productCopy', 'categoryReuse', copyRecord?.id, copyRecord?.updatedAt],
+    queryFn: () => extensionApi.productCopy.getCategoryReuse(copyRecord!.id),
+    enabled: Boolean(copyRecord) && currentStep === 'parameterSettings',
   });
-  const ruleCacheSyncMutation = useMutation({
-    mutationFn: () => extensionApi.wxCategoryData.downloadProductRules({ accountId }),
-    onSuccess: result => {
-      if (result.started) {
-        message.info('开始下载微信类目发品规则，进度见页头状态');
-      } else {
-        message.info('类目发品规则正在下载中，请稍候');
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.wxCategoryData.productRuleCacheStatus });
-    },
-    onError: error => {
-      const detail = error instanceof Error ? error.message : '类目发品规则下载启动失败';
-      message.error(detail);
-    },
-  });
-  useEffect(() => {
-    if (!ruleCacheStatusQuery.data?.syncing) return;
-    const timer = window.setInterval(() => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.wxCategoryData.productRuleCacheStatus });
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [queryClient, ruleCacheStatusQuery.data?.syncing]);
 
   const categoryByKey = useMemo(() => {
     return new Map((parameterOptionsQuery.data?.categories || []).map(category => [category.key, category]));
   }, [parameterOptionsQuery.data?.categories]);
+
+  const productCategory = categoryByKey.get(categoryReuseQuery.data?.productCatIds?.join('/') ?? '');
+  const mappedCategory = categoryByKey.get(categoryReuseQuery.data?.mappedCatIds?.join('/') ?? '');
+  const reusableCategory = productCategory ?? mappedCategory;
 
   const categoryOptions = useMemo(() => {
     return (parameterOptionsQuery.data?.categories || []).map(category => ({
@@ -902,8 +849,17 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     { title: '采集预览' },
     { title: '参数设置' },
     { title: '草稿预览' },
-    { title: '创建完成' },
+    { title: '提审与上架' },
   ], []);
+
+  // 长预览的底部按钮进入下一步时，将新步骤的开头带回视口。
+  const previousStep = useRef(currentStep);
+  useEffect(() => {
+    if (previousStep.current !== currentStep) {
+      previousStep.current = currentStep;
+      window.scrollTo({ top: 0 });
+    }
+  }, [currentStep]);
 
   const resetWizard = useCallback(() => {
     defaultSettingsAppliedAccountRef.current = null;
@@ -921,7 +877,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     setDraftCreationStatus(null);
   }, [form, parameterForm]);
 
-  // 左侧账号切换后必须清空当前向导，避免把上一个账号准备好的草稿请求提交到新账号下。
+  // 顶部目标店铺切换后必须清空当前向导，避免把上一个账号准备好的草稿请求提交到新账号下。
   useEffect(() => {
     resetWizard();
   }, [accountId, resetWizard]);
@@ -1028,7 +984,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
           copyId: copyRecord.id,
         });
       } else {
-        const manualCategory = values.categoryKey ? categoryByKey.get(values.categoryKey) : undefined;
+        const manualCategory = values.categoryKey ? categoryByKey.get(values.categoryKey) : reusableCategory;
         if (!manualCategory) throw new Error('请选择微信小店类目');
         suggestion = manualCategorySuggestion(copyRecord.id, manualCategory);
       }
@@ -1093,19 +1049,6 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     message.success('测试商品已删除');
   }, [queryClient]);
 
-  const showTestCompletionConfirm = useCallback((result: WxProductDraftCreationResult, productTitle: string) => {
-    Modal.confirm({
-      title: '测试完成',
-      content: `测试草稿已创建到微信小店草稿箱，商品 ID：${result.productId}。是否现在删除这个测试商品？`,
-      okText: '删除',
-      cancelText: '保留',
-      okButtonProps: { danger: true },
-      async onOk() {
-        await deleteCreatedDraft(result, productTitle);
-      },
-    });
-  }, [deleteCreatedDraft]);
-
   const submitPreparedDraftMutation = useMutation({
     onMutate: () => {
       setDraftSubmittedResult(null);
@@ -1122,6 +1065,8 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
           listing: DRAFT_BOX_LISTING_VALUE,
         },
         uploadedImageCount: draftPrepared.uploadedImageCount,
+        reuseSnapshot: draftPrepared.reuseSnapshot,
+        updateCategoryMapping: parameterForm.getFieldValue('updateCategoryMapping') === true,
         autoSourceBinding: parameterForm.getFieldValue('autoSourceBinding') !== false,
       });
     },
@@ -1137,11 +1082,6 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
         message.warning(`微信小店草稿已创建：${result.productId}，但逐 SKU 对账不一致，请核对后决定保留或删除`);
       } else {
         message.success(`微信小店草稿已创建：${result.productId}`);
-      }
-      // 对账不一致时不弹「测试完成」确认框，避免与错误提示里的删除入口互相打架；
-      // 对账通过或未完成仍按原流程询问是否删除测试草稿。
-      if (reconciliation?.status !== 'mismatch') {
-        showTestCompletionConfirm(result, draftPrepared?.request.title || result.productId);
       }
     },
     onError: error => {
@@ -1522,15 +1462,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
           }
         />
       )}
-      <Alert
-        type="info"
-        showIcon
-        title={accountId ? `当前账号：${accountName || accountId}` : '未选择账号'}
-        description={accountId
-          ? '当前页面的类目转换、图片上传和草稿创建都会使用左侧选中的账号。'
-          : '先在左侧「店铺管理」绑定一个店铺，或暂不绑定直接体验流程。'}
-      />
-      <Form form={form} layout="vertical" onFinish={handleCollect}>
+      <Form className="copy-link-form" form={form} layout="vertical" onFinish={handleCollect}>
         <Form.Item
           name="url"
           label="淘宝/天猫商品链接"
@@ -1571,7 +1503,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
     } as ProductCopyParameterFormValues;
     const configuredCounts = advancedSettingsConfiguredCounts(currentParameterValues);
     const parameterSummaryItems = buildParameterSummaryItems(
-      currentParameterValues,
+      { ...currentParameterValues, categoryKey: currentParameterValues.categoryKey ?? reusableCategory?.key },
       categoryByKey,
       parameterOptionsQuery.data?.freightTemplates || [],
       defaultSettingsQuery.data?.expressTemplateId,
@@ -1615,6 +1547,9 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
             description={parameterOptionsQuery.error instanceof Error ? parameterOptionsQuery.error.message : '请稍后重试'}
           />
         )}
+        {createdProductQuery.data && (
+          <ManualPublication key={createdProductQuery.data.id} draft={createdProductQuery.data} verified={createdProductQuery.data.skuVerified === true} />
+        )}
         {duplicateRecord && (
           <Alert
             type="warning"
@@ -1633,7 +1568,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
         >
           <div style={compactParameterGridStyle}>
             <Form.Item name="autoCategoryMatch" valuePropName="checked" style={compactParameterItemStyle}>
-              <Checkbox>类目匹配：AI 自动识别</Checkbox>
+              <Checkbox>使用 AI 匹配微信类目</Checkbox>
             </Form.Item>
             <Form.Item name="duplicateFilter" valuePropName="checked" style={compactParameterItemStyle}>
               <Checkbox>重复过滤：遇到已复制的记录，自动跳过</Checkbox>
@@ -1646,7 +1581,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
             <Form.Item
               name="categoryKey"
               label="微信类目"
-              rules={[{ required: true, message: '请选择微信小店类目' }]}
+              extra={reusableCategory ? `${productCategory ? '同商品记录' : '淘宝类目映射'}：${reusableCategory.names.join(' / ')}` : undefined}
             >
               <Select
                 allowClear
@@ -1656,8 +1591,13 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
                 }}
                 loading={categoryLoading}
                 options={categoryOptions}
-                placeholder="搜索并选择微信小店类目"
+                placeholder={reusableCategory?.names.join(' / ') ?? '搜索并选择微信小店类目'}
               />
+            </Form.Item>
+          )}
+          {copyRecord?.category.source?.id && (
+            <Form.Item name="updateCategoryMapping" valuePropName="checked">
+              <Checkbox>将本次类目用于以后同一淘宝类目的商品</Checkbox>
             </Form.Item>
           )}
           <Form.Item label="运费模板" required>
@@ -1865,7 +1805,7 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
           <Button
             type="primary"
             loading={generateDraftDataMutation.isPending}
-            disabled={Boolean(duplicateRecord)}
+            disabled={Boolean(duplicateRecord) || (!autoCategoryMatch && categoryReuseQuery.isFetching)}
             onClick={() => generateDraftDataMutation.mutate()}
           >
             生成草稿预览
@@ -1999,47 +1939,25 @@ const ProductCopyPage: React.FC<ProductCopyPageProps> = ({ accountId, accountNam
             description={`已删除微信小店商品 ID：${draftDeleteResult.productId}`}
           />
         )}
-        <Button type="primary" onClick={resetWizard}>继续复制商品</Button>
+        {!draftDeleteResult?.deleted && <ManualPublication key={draftSubmittedResult.productId} draft={draftSubmittedResult} verified={reconciliation?.status === 'verified'} />}
+        <Button onClick={resetWizard}>继续复制商品</Button>
       </Space>
     );
   };
 
   return (
-    <div style={pageStyle}>
-      <div style={headerRowStyle}>
-        <div>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>复制商品</h2>
-          <p style={{ margin: '8px 0 0', color: '#666', fontSize: 13 }}>
-            {accountName || accountId}
-          </p>
-        </div>
-        <Space size={8} wrap>
-          <span style={{ color: '#666', fontSize: 12 }}>
-            {describeRuleCacheStatus(ruleCacheStatusQuery.data)}
-          </span>
-          <Button
-            size="small"
-            loading={ruleCacheSyncMutation.isPending}
-            disabled={ruleCacheStatusQuery.data?.syncing === true}
-            onClick={() => ruleCacheSyncMutation.mutate()}
-          >
-            下载类目发品规则
-          </Button>
-          <AiServiceSettingsButton />
+    <div className="workspace-page">
+      <Card>
+        <Space vertical size="large" className="copy-stage">
+          <Steps size="small" current={wizardStepIndex[currentStep]} items={wizardItems} />
+          <section aria-labelledby="copy-stage-heading">
+            <Typography.Title level={4} id="copy-stage-heading">
+              {wizardItems?.[wizardStepIndex[currentStep]]?.title}
+            </Typography.Title>
+            {renderStepContent()}
+          </section>
         </Space>
-      </div>
-
-      <Steps
-        size="small"
-        current={wizardStepIndex[currentStep]}
-        items={wizardItems}
-      />
-
-      <div style={scrollBodyStyle}>
-        <Card size="small">
-          {renderStepContent()}
-        </Card>
-      </div>
+      </Card>
     </div>
   );
 };

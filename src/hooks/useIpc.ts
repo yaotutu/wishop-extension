@@ -17,5 +17,3 @@ export type { ActivityLogEntry } from '../shared/activity-log';
 export type { NotificationEntry, NotificationPreference } from '../shared/notification';
 export { useAccounts } from './useAccounts';
 export { useConfig } from './useConfig';
-export { useActivityLogs } from './useActivityLogs';
-export { useNotifications } from './useNotifications';

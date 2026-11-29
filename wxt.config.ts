@@ -27,7 +27,7 @@ const EXTENSION_PERMISSIONS = [
   'storage',
   'unlimitedStorage',
   'tabs',
-  'notifications',
+  'tabGroups',
 ];
 
 function formatBuildTime(date = new Date()): string {

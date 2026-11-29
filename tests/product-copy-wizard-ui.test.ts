@@ -8,8 +8,7 @@ const pageSource = readFileSync(resolve(import.meta.dirname, '../src/pages/produ
 const parameterOptionsSource = readFileSync(resolve(import.meta.dirname, '../src/background/services/product-copy-parameter-options-service.ts'), 'utf8');
 const listingClientSource = readFileSync(resolve(import.meta.dirname, '../src/background/wxshop/listing/api.ts'), 'utf8');
 
-test('product copy is the only top-level dashboard module in product-copy-only build', () => {
-  // 「复制商品」业务域下，整个 Dashboard 只挂一个顶级模块：productCopy。
+test('dashboard exposes product copy with the selected shop', () => {
   // 不再有 orders / commonFunctions / scheduledJobs / violation / settings 这些 tab。
   // MODULES 列表的形态：const MODULES: { ... }[] = [ ... ];（花括号在外层声明类型）
   const moduleListMatch = layoutSource.match(/const MODULES:[\s\S]*?=\s*\[([\s\S]*?)\];/);
@@ -20,17 +19,17 @@ test('product copy is the only top-level dashboard module in product-copy-only b
   assert.doesNotMatch(moduleList, /key: 'commonFunctions'/, 'commonFunctions (product audit) has been removed');
   assert.doesNotMatch(moduleList, /key: 'scheduledJobs'/, 'scheduledJobs has been removed');
   assert.doesNotMatch(moduleList, /key: 'violation'/, 'violation/compliance has been removed');
-  assert.doesNotMatch(moduleList, /key: 'settings'/, 'settings tab has been merged into product copy page');
+  assert.match(moduleList, /key: 'settings'/, 'publishing settings have a dedicated page');
 
-  // ProductCopyPage 必须挂在 activeModule === 'productCopy' 路径上，且接收 activeAccountId。
+  // 切到设置时隐藏商品页并保留向导，目标店铺仍由工作台统一传入。
   assert.match(
     layoutSource,
-    /activeModule === 'productCopy'[\s\S]*<ProductCopyPage[\s\S]*accountId=\{activeAccountId\}[\s\S]*accountName=/,
-    'ProductCopyPage should be rendered with the selected account id/name',
+    /hidden=\{activeModule !== 'productCopy'\}[\s\S]*<ProductCopyPage[\s\S]*accountId=\{activeAccountId\}/,
+    'ProductCopyPage should be rendered with the selected account id',
   );
 });
 
-test('product copy page is a page-level wizard that ends at draft box creation', () => {
+test('product copy page is a page-level wizard that continues from draft creation to manual publication', () => {
   assert.match(pageSource, /type ProductCopyWizardStep = 'input' \| 'collectionPreview' \| 'parameterSettings' \| 'draftPreview' \| 'completed';/);
   assert.match(pageSource, /const DRAFT_BOX_LISTING_VALUE = 0;/);
   assert.match(pageSource, /setCurrentStep\('collectionPreview'\);/);
@@ -45,9 +44,10 @@ test('product copy page is a page-level wizard that ends at draft box creation',
     /createPreparedWxDraftBoxProduct\(\{[\s\S]*listing: DRAFT_BOX_LISTING_VALUE,[\s\S]*\}\)/,
     'final submit should use the explicit draft-box command and force listing=0',
   );
-  assert.match(pageSource, /Modal\.confirm\(\{[\s\S]*title: '测试完成'[\s\S]*okText: '删除'[\s\S]*cancelText: '保留'/);
   assert.match(pageSource, /deleteCreatedWxDraftBoxProduct\(\{[\s\S]*productId: result\.productId/);
 
+  assert.match(pageSource, /<ManualPublication[\s\S]*draft=\{draftSubmittedResult\}/);
+  assert.doesNotMatch(layoutSource, /ActivityLogDrawer|NotificationCenter/);
   assert.doesNotMatch(pageSource, /\bSwitch\b/, 'the submit-audit switch should not be present');
   assert.doesNotMatch(pageSource, /submitPreparedWxDraft\(/);
   assert.doesNotMatch(pageSource, /listing:\s*1/);
@@ -61,8 +61,8 @@ test('product copy parameters are configured before draft preview generation', (
   assert.match(pageSource, /compactParameterGridStyle/);
   assert.match(pageSource, /compactParameterItemStyle/);
   assert.match(pageSource, /autoCategoryMatch/);
-  assert.match(pageSource, /autoCategoryMatch: true/);
-  assert.match(pageSource, /<Checkbox>类目匹配：AI 自动识别<\/Checkbox>/);
+  assert.match(pageSource, /autoCategoryMatch: false/);
+  assert.match(pageSource, /<Checkbox>使用 AI 匹配微信类目<\/Checkbox>/);
   assert.match(pageSource, /\{!autoCategoryMatch && \(/);
   assert.match(pageSource, /duplicateFilter/);
   assert.match(pageSource, /autoSourceBinding/);

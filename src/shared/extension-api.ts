@@ -2,7 +2,7 @@
  * 前端 IPC SDK 入口。
  *
  * 「复制商品」业务域下，extensionApi 只暴露 productCopy / productSources / products /
- * accounts / config / wxCategoryData / activityLogs / notifications / settings /
+ * accounts / config / wxCategoryData / settings /
  * taobaoWorkspace / taobaoLogin / app 这几组方法。
  *
  * 历史上还有 orders / drafts / shipping / purchaseLookup / taobaoRefund / quota /
@@ -15,6 +15,8 @@ import type {
   ProductCopyDefaultSettingsPatch,
   ProductCopyDraftParameterOptions,
   ProductCopyRecord,
+  ProductCopyPublication,
+  ProductCopyPublicationAction,
   Config,
   CreatePreparedWxDraftBoxProductInput,
   CreateProductCopySessionInput,
@@ -38,8 +40,6 @@ import type {
   WxProductDraftCreationResult,
   WxCategoryProductRuleCacheStatus,
 } from './types';
-import type { ActivityLogEntry } from './activity-log';
-import type { NotificationEntry, NotificationPreference } from './notification';
 import type { AppSettings, AppSettingsPatch } from './settings';
 import type { RuntimeArgs, RuntimeChannel, RuntimeResult } from './runtime-channels';
 
@@ -83,10 +83,13 @@ export const extensionApi = {
     getQrcode: (accountId: string, productId: string): Promise<ProductQrcodeResult> => invoke('products:getQrcode', accountId, productId),
   },
   productCopy: {
+    publication: (accountId: string, copyId: string, productId: string, action: ProductCopyPublicationAction): Promise<ProductCopyPublication> =>
+      invoke('productCopy:publication', accountId, copyId, productId, action),
     list: (): Promise<ProductCopyRecord[]> => invoke('productCopy:list'),
     remove: (copyId: string): Promise<void> => invoke('productCopy:remove', copyId),
     getDraftParameterOptions: (accountId: string): Promise<ProductCopyDraftParameterOptions> =>
       invoke('productCopy:getDraftParameterOptions', accountId),
+    getCategoryReuse: (copyId: string) => invoke('productCopy:getCategoryReuse', copyId),
     getCreatedProduct: (accountId: string, copyId: string): Promise<ProductCopyCreatedProductRecord | null> =>
       invoke('productCopy:getCreatedProduct', accountId, copyId),
     getDefaultSettings: (accountId: string): Promise<ProductCopyDefaultSettings> =>
@@ -143,24 +146,6 @@ export const extensionApi = {
     openLoginPage: (): Promise<void> => invoke('taobaoLogin:openLoginPage'),
     onLoginChanged: (callback: (snapshot: TaobaoLoginSnapshot) => void) =>
       onRuntimeEvent('taobaoLogin:changed', callback),
-  },
-  activityLogs: {
-    list: (): Promise<ActivityLogEntry[]> => invoke('activityLogs:list'),
-    clear: (): Promise<void> => invoke('activityLogs:clear'),
-    onAdded: (callback: (log: ActivityLogEntry) => void) => onRuntimeEvent('activityLog:added', callback),
-  },
-  notifications: {
-    list: (): Promise<NotificationEntry[]> => invoke('notifications:list'),
-    markRead: (notificationId: string): Promise<NotificationEntry[]> => invoke('notifications:markRead', notificationId),
-    markAllRead: (): Promise<NotificationEntry[]> => invoke('notifications:markAllRead'),
-    clear: (): Promise<void> => invoke('notifications:clear'),
-    getPreference: (): Promise<NotificationPreference> => invoke('notifications:getPreference'),
-    updatePreference: (patch: Partial<NotificationPreference>): Promise<NotificationPreference> =>
-      invoke('notifications:updatePreference', patch),
-    onAdded: (callback: (notification: NotificationEntry) => void) => onRuntimeEvent('notification:added', callback),
-    onChanged: (callback: (notifications: NotificationEntry[]) => void) => onRuntimeEvent('notification:changed', callback),
-    onPreferenceChanged: (callback: (preference: NotificationPreference) => void) =>
-      onRuntimeEvent('notification:preferenceChanged', callback),
   },
   settings: {
     get: (): Promise<AppSettings> => invoke('settings:get'),

@@ -1,15 +1,7 @@
 import { create } from 'zustand';
 
-/**
- * 顶级 Dashboard 模块枚举。
- *
- * 「复制商品」业务域下，Dashboard 只挂两个 tab：
- *  - productCopy：主功能（复制淘宝商品到微信小店草稿箱）
- *  - storeManagement：次要功能（绑定 / 解绑微信小店账号）
- *
- * 旧版的 orders / commonFunctions / scheduledJobs / violation / settings 已经随业务删除。
- */
-export type DashboardModuleType = 'productCopy' | 'storeManagement';
+/** 工作台可保存的导航位置。历史模块会在读取偏好时回退到商品复制。 */
+export type DashboardModuleType = 'productCopy' | 'storeManagement' | 'settings';
 
 interface DashboardUiPreferences {
   activeModule: DashboardModuleType;
@@ -25,7 +17,7 @@ const STORAGE_KEY = 'dashboardUiPreferences';
 const DEFAULT_PREFERENCES: DashboardUiPreferences = {
   activeModule: 'productCopy',
 };
-const MODULES = new Set<DashboardModuleType>(['productCopy', 'storeManagement']);
+const MODULES = new Set<DashboardModuleType>(['productCopy', 'storeManagement', 'settings']);
 
 function parsePreferences(value: unknown): DashboardUiPreferences {
   const saved = value as Partial<DashboardUiPreferences> | undefined;

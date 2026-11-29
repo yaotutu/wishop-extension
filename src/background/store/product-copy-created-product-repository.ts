@@ -32,6 +32,7 @@ export async function saveProductCopyCreatedProduct(
     sourceUrl: source?.sourceUrl || '',
     title: source?.title || result.productId,
     productId: result.productId,
+    ...(result.skuReconciliation ? { skuVerified: result.skuReconciliation.status === 'verified' } : {}),
     createdAt: now,
     updatedAt: now,
   };

@@ -49,6 +49,9 @@ function fakeListingClient(
     async getDraftProducts() {
       return { productIds: [], nextKey: '', hasMore: false };
     },
+    async getPublication() {
+      throw new Error('本测试不应查询发布状态');
+    },
     async getProductDetail() {
       throw new Error('not used');
     },

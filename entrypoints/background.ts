@@ -2,7 +2,7 @@
  * 店小七 Chrome 扩展的后台 Service Worker 入口。
  *
  * 当前只承载「复制商品」一个业务域，所以这里只安装与该域相关的：
- *  - runtime IPC 处理器（productCopy / productSource / product / account / log / notification / settings / wxCategoryData / activityLogs）
+ *  - 商品复制、店铺凭证和采集相关 runtime IPC
  *  - 复制商品会话的 tab 清理监听
  *  - 淘宝工作台 tab 清理监听（用于关闭商品采集工作台页时回收）
  *  - 数据迁移（启动时跑一次，让旧用户的 store schema 升级到当前最小集）

@@ -3,14 +3,12 @@
  *
  * 「复制商品」业务域只声明这一份 channel 集合，由 src/shared/extension-api.ts 暴露给前端
  * 调用。任何新增 channel 都必须先在 productCopy* / productSources* / wxCategoryData*
- * / accounts* / config* / taobaoWorkspace* / taobaoLogin* / activityLogs* /
- * notifications* / settings* / app:* 命名空间下加。
+ * / accounts* / config* / taobaoWorkspace* / taobaoLogin* /
+ * settings* / app:* 命名空间下加。
  *
- * 已删除的订单 / 草稿 / 提审 / 调度 / 合规 / 退款 / 发货 / 鉴权 / 违规词 相关 channel 不再
+ * 已删除的订单 / 独立提审 / 调度 / 合规 / 退款 / 发货 / 鉴权 / 违规词 相关 channel 不再
  * 在这里声明。
  */
-import type { ActivityLogEntry } from './activity-log';
-import type { NotificationEntry, NotificationPreference } from './notification';
 import type { AppSettings, AppSettingsPatch } from './settings';
 import type {
   Account,
@@ -19,6 +17,8 @@ import type {
   ProductCopyDefaultSettingsPatch,
   ProductCopyDraftParameterOptions,
   ProductCopyRecord,
+  ProductCopyPublication,
+  ProductCopyPublicationAction,
   Config,
   CreatePreparedWxDraftBoxProductInput,
   CreateProductCopySessionInput,
@@ -59,9 +59,11 @@ export interface RuntimeChannels {
   'productSources:remove': { args: [accountId: string, productId: string, sourceId: string]; result: ProductSourceBinding };
   'products:getQrcode': { args: [accountId: string, productId: string]; result: ProductQrcodeResult };
 
+  'productCopy:publication': { args: [accountId: string, copyId: string, productId: string, action: ProductCopyPublicationAction]; result: ProductCopyPublication };
   'productCopy:list': { args: []; result: ProductCopyRecord[] };
   'productCopy:remove': { args: [copyId: string]; result: void };
   'productCopy:getDraftParameterOptions': { args: [accountId: string]; result: ProductCopyDraftParameterOptions };
+  'productCopy:getCategoryReuse': { args: [copyId: string]; result: import('./types.ts').ProductCopyCategoryReuse };
   'productCopy:getCreatedProduct': { args: [accountId: string, copyId: string]; result: ProductCopyCreatedProductRecord | null };
   'productCopy:getDefaultSettings': { args: [accountId: string]; result: ProductCopyDefaultSettings };
   'productCopy:saveDefaultSettings': { args: [accountId: string, patch: ProductCopyDefaultSettingsPatch]; result: ProductCopyDefaultSettings };
@@ -89,14 +91,6 @@ export interface RuntimeChannels {
   'taobaoLogin:reportFromContent': { args: [snapshot: TaobaoLoginSnapshot]; result: void };
   'taobaoLogin:openLoginPage': { args: []; result: void };
 
-  'activityLogs:list': { args: []; result: ActivityLogEntry[] };
-  'activityLogs:clear': { args: []; result: void };
-  'notifications:list': { args: []; result: NotificationEntry[] };
-  'notifications:markRead': { args: [notificationId: string]; result: NotificationEntry[] };
-  'notifications:markAllRead': { args: []; result: NotificationEntry[] };
-  'notifications:clear': { args: []; result: void };
-  'notifications:getPreference': { args: []; result: NotificationPreference };
-  'notifications:updatePreference': { args: [patch: Partial<NotificationPreference>]; result: NotificationPreference };
   'settings:get': { args: []; result: AppSettings };
   'settings:update': { args: [patch: AppSettingsPatch]; result: AppSettings };
 

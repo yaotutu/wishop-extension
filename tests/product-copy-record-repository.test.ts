@@ -72,12 +72,14 @@ test('created product records track completed product copies per account and cop
     createTime: '2026-06-01 12:00:00',
     listing: 0,
     uploadedImageCount: 5,
+    skuReconciliation: { status: 'verified', expectedSkuCount: 1, actualSkuCount: 1, mismatches: [] },
   };
 
   await saveProductCopyCreatedProduct(result, source);
   const record = await getProductCopyCreatedProduct('account-1', source.id);
 
   assert.equal(record?.productId, '987654321');
+  assert.equal(record?.skuVerified, true);
   assert.equal(record?.platform, 'taobao');
   assert.equal(record?.itemId, '1010211244888');
   assert.equal(record?.title, source.title);

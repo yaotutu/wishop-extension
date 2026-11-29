@@ -1,5 +1,6 @@
 import type { ActivityLogDomain } from '../../../shared/activity-log.ts';
-import type { DraftProduct, QuotaResult, WxProductCategoryPath } from '../../../shared/types';
+import { resolvePublicationStatus } from './publication.ts';
+import type { DraftProduct, ProductCopyPublication, QuotaResult, WxProductCategoryPath } from '../../../shared/types';
 import { createWxShopRequestClient } from '../core/request';
 import type {
   DraftProductFull,
@@ -190,6 +191,23 @@ export function createWxShopListingClient(accountId: string, domain: ActivityLog
       nextKey: data.next_key || '',
       hasMore: Boolean(data.next_key),
     };
+  }
+
+  /** 同时查询线上与草稿；只有线上数据明确为 5 才展示为已上架。 */
+  async function getPublication(productId: string): Promise<ProductCopyPublication> {
+    const path = '/channels/ec/product/get';
+    const stage = '查询商品发布状态';
+    const data = await wxshop.request<{
+      errcode?: number; errmsg?: string;
+      product?: { product_id?: string | number; status?: number };
+      edit_product?: { product_id?: string | number; status?: number; edit_status?: number };
+      audit_info?: { audit_remark?: string };
+    }>(path, { product_id: productId, data_type: 3 }, stage);
+    if (data.errcode) wxshop.throwWxApiError(path, stage, data);
+    for (const product of [data.product, data.edit_product]) {
+      if (product && String(product.product_id) !== productId) throw new Error('微信返回的商品 ID 不匹配');
+    }
+    return resolvePublicationStatus(data.product, data.edit_product, data.audit_info?.audit_remark);
   }
 
   async function getProductDetail(productId: string): Promise<DraftProduct> {
@@ -617,6 +635,7 @@ export function createWxShopListingClient(accountId: string, domain: ActivityLog
   return {
     getDraftProducts,
     getProductDetail,
+    getPublication,
     getProductDetailFull,
     getProductQrcode,
     getAllCategoryPaths,

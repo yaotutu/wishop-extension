@@ -50,10 +50,20 @@ declare namespace chrome {
     }
   }
 
+  // Chrome 的标签页组 API，用于给扩展工作页添加浏览器原生标记。
+  namespace tabGroups {
+    const TAB_GROUP_ID_NONE: -1;
+    function update(groupId: number, properties: {
+      title?: string;
+      color?: 'grey' | 'blue' | 'red' | 'yellow' | 'green' | 'pink' | 'purple' | 'cyan' | 'orange';
+    }): Promise<unknown>;
+  }
+
   namespace tabs {
     interface Tab {
       id?: number;
       windowId?: number;
+      groupId?: number;
       url?: string;
     }
 
@@ -62,6 +72,7 @@ declare namespace chrome {
       status?: string;
     }
 
+    function group(options: { tabIds: number | number[] }): Promise<number>;
     function query(queryInfo: { url?: string; active?: boolean; currentWindow?: boolean }): Promise<Tab[]>;
     function update(tabId: number, updateProperties: { active?: boolean; url?: string }): Promise<Tab>;
     function create(createProperties: { url: string; active?: boolean }): Promise<Tab>;

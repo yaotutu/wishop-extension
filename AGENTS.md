@@ -78,7 +78,7 @@ Chrome Manifest V3 插件，帮助商户管理微信小店铺，提供订单管�
 - 定时任务、`ScheduledJob`、调度中心、executor 注册 → `docs/ai_guides/scheduler.md`
 - 淘宝/天猫页面读取、`src/content/taobao/` 分层、选择器保守原则、工作标签页、安全验证 → `docs/ai_guides/taobao-reading.md`
 - 发货助手会话流程、`ShippingSession`、content 工具栏 → `docs/ai_guides/shipping.md`
-- 工作台日志中心、ActivityLog / DiagnosticLogger / 通知规则、日志安全 → `docs/ai_guides/logging.md`
+- 扩展后台诊断与日志安全 → `docs/ai_guides/logging.md`
 - 鉴权门控、`LicensedFeature` 映射（默认关闭）→ `docs/ai_guides/licensing.md`
 
 > 每个领域指南文件顶部第一行都写明了「适用范围 / 改 X 时必读」，先看那一行判断是否真的需要读全文。

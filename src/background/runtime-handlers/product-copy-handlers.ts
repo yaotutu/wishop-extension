@@ -1,3 +1,4 @@
+import { getProductCopyCategoryReuse } from '../services/product-copy-reuse-service.ts';
 import type {
   CreatePreparedWxDraftBoxProductInput,
   CreateProductCopySessionInput,
@@ -33,12 +34,31 @@ import {
 } from '../services/product-copy-wx-draft-service.ts';
 import { getProductCopyDraftParameterOptions } from '../services/product-copy-parameter-options-service.ts';
 
+import { getListingClient } from '../wxshop/client-registry';
+import { runPublicationAction } from '../wxshop/listing/publication.ts';
+
 type GetCurrentTabSession = (sender?: chrome.runtime.MessageSender) => Promise<unknown>;
 
 export function createProductCopyRuntimeHandlers(
   getCurrentTabSession: GetCurrentTabSession,
 ): RuntimeHandlerMap {
   return {
+    async 'productCopy:getCategoryReuse'([copyId]) {
+      return getProductCopyCategoryReuse(copyId as string);
+    },
+    async 'productCopy:publication'([accountId, copyId, productId, action]) {
+      if (typeof accountId !== 'string' || !accountId || typeof copyId !== 'string' || !copyId || typeof productId !== 'string' || !/^\d+$/u.test(productId)) {
+        throw new Error('缺少有效的店铺或商品 ID');
+      }
+      if (action !== 'check' && action !== 'submit') throw new Error('不支持的发布操作');
+      if (action === 'submit') {
+        const localDraft = await getProductCopyCreatedProduct(accountId, copyId);
+        if (localDraft?.productId !== productId || !localDraft.skuVerified) {
+          throw new Error('当前草稿缺少通过的逐 SKU 对账记录，不能提审');
+        }
+      }
+      return runPublicationAction(await getListingClient(accountId), productId, action);
+    },
     async 'productCopy:list'() {
       return productCopyRecordStore.list();
     },

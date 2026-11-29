@@ -79,6 +79,9 @@ function fakeListingClient(
     async getDraftProducts() {
       return { productIds: [], nextKey: '', hasMore: false };
     },
+    async getPublication() {
+      throw new Error('本测试不应查询发布状态');
+    },
     async getProductDetail() {
       throw new Error('not used');
     },
@@ -353,14 +356,14 @@ test('stops before image upload when the local WeChat category product rule cach
       recordCompleted: async () => {},
       recordFailed: async input => { failedLogs.push(input); },
     }),
-    /微信小店类目 6091 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」/,
+    /微信小店类目 6091 的发品规则未缓存，请先在设置页点击「下载类目发品规则」/,
   );
 
   assert.deepEqual(uploaded, []);
   assert.deepEqual(addRequests, []);
   assert.equal(failedLogs.length, 1);
   assert.deepEqual(failedLogs[0].error, {
-    message: '微信小店类目 6091 的发品规则未缓存，请先在复制商品页顶部点击「下载类目发品规则」',
+    message: '微信小店类目 6091 的发品规则未缓存，请先在设置页点击「下载类目发品规则」',
   });
 });
 

@@ -1,6 +1,7 @@
 import type {
   DraftProduct,
   ProductQrcodeResult,
+  ProductCopyPublication,
   QuotaResult,
   WxProductCategoryPath,
   WxProductDraftPreparedAttr,
@@ -113,6 +114,7 @@ export interface DraftProductSku {
 export interface WxShopListingClient {
   getDraftProducts(pageSize?: number, nextKey?: string): Promise<ProductListResult>;
   getProductDetail(productId: string): Promise<DraftProduct>;
+  getPublication(productId: string): Promise<ProductCopyPublication>;
   /**
    * 获取带全量可扫描字段的商品详情。
    * 相比 getProductDetail 多返回 desc / attrsText / skuAttrsText，

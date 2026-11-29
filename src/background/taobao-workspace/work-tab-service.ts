@@ -15,6 +15,17 @@ async function getExistingWorkTab(role: TaobaoWorkspaceRole): Promise<chrome.tab
   return null;
 }
 
+/** 给扩展的淘宝任务页加可见标记。已有分组由用户管理，分组失败也不耽误采集。 */
+async function markTaskTab(tab: chrome.tabs.Tab): Promise<void> {
+  if (tab.id === undefined || !chrome.tabGroups || tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) return;
+  try {
+    const groupId = await chrome.tabs.group({ tabIds: tab.id });
+    await chrome.tabGroups.update(groupId, { title: '店小七 · 商品采集', color: 'blue' });
+  } catch {
+    // 标签页可能刚被关闭，或浏览器不支持分组。标记是辅助功能。
+  }
+}
+
 async function openWorkspaceTab(role: TaobaoWorkspaceRole, url: string, active: boolean): Promise<chrome.tabs.Tab> {
   const existing = await getExistingWorkTab(role);
   if (existing?.id !== undefined) {
@@ -22,10 +33,12 @@ async function openWorkspaceTab(role: TaobaoWorkspaceRole, url: string, active: 
     if (active && tab.windowId !== undefined) {
       await chrome.windows.update(tab.windowId, { focused: true });
     }
+    if (role === 'background-task') await markTaskTab(tab);
     return tab;
   }
   const tab = await chrome.tabs.create({ url, active });
   workspaceTabIds[role] = tab.id;
+  if (role === 'background-task') await markTaskTab(tab);
   return tab;
 }
 

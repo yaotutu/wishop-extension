@@ -8,8 +8,6 @@
  * 模块，全部随业务域删除。
  */
 import { createAccountRuntimeHandlers } from '../runtime-handlers/account-handlers';
-import { createLogRuntimeHandlers } from '../runtime-handlers/log-handlers';
-import { createNotificationRuntimeHandlers } from '../runtime-handlers/notification-handlers';
 import { createProductRuntimeHandlers } from '../runtime-handlers/product-handlers';
 import { createProductCopyRuntimeHandlers } from '../runtime-handlers/product-copy-handlers';
 import { createProductSourceRuntimeHandlers } from '../runtime-handlers/product-source-handlers';
@@ -32,9 +30,11 @@ const FEATURE_CHANNELS = {
   'productSources:set': null,
   'productSources:remove': null,
   'products:getQrcode': null,
+  'productCopy:publication': null,
   'productCopy:list': null,
   'productCopy:remove': null,
   'productCopy:getDraftParameterOptions': null,
+  'productCopy:getCategoryReuse': null,
   'productCopy:getCreatedProduct': null,
   'productCopy:getDefaultSettings': null,
   'productCopy:saveDefaultSettings': null,
@@ -57,14 +57,6 @@ const FEATURE_CHANNELS = {
   'taobaoLogin:probeNow': null,
   'taobaoLogin:reportFromContent': null,
   'taobaoLogin:openLoginPage': null,
-  'activityLogs:list': null,
-  'activityLogs:clear': null,
-  'notifications:list': null,
-  'notifications:markRead': null,
-  'notifications:markAllRead': null,
-  'notifications:clear': null,
-  'notifications:getPreference': null,
-  'notifications:updatePreference': null,
   'settings:get': null,
   'settings:update': null,
   'app:version': null,
@@ -88,8 +80,6 @@ export function createBackgroundRouter(options: CreateBackgroundRouterOptions): 
     ...createWxCategoryDataRuntimeHandlers(),
     ...createTaobaoWorkspaceRuntimeHandlers(),
     ...createTaobaoLoginRuntimeHandlers(),
-    ...createLogRuntimeHandlers(),
-    ...createNotificationRuntimeHandlers(),
     ...createSettingsRuntimeHandlers(),
   });
 }
